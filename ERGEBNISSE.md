@@ -10,8 +10,10 @@ Stand: 22. Dezember 2026. Alle Zahlen enthalten Handelskosten und Zinsen, aber k
 - Was er wahrscheinlich kann: ähnlich viel verdienen wie der Index, mit etwas kleineren Einbrüchen in Krisen. Von 2015 bis 2025 verlor er im schlimmsten Fall 25 %, der Index 32 %.
 - **Der größte Teil des Gewinns stammt aus dem Index mit Hebel**, nicht aus der Auswahl einzelner Aktien.
 - **Große Einsätze machten es von 2015 bis 2025 nicht besser, nur riskanter.** Die zweite Strategie „Volles Risiko“ darf alles in eine einzige Aktie stecken: 14,6 % pro Jahr, im schlimmsten Fall −36 %. Ihr gutes letztes Jahr (+21,1 %) hing an drei Aktien.
+- **Die dritte Strategie „Bot mit Gold“ hat in der Rückrechnung am meisten verdient**: 18,5 % pro Jahr, im schlimmsten Fall −31 %. Dafür nimmt sie mehr Kredit auf. Der Vorteil durch das Gold stammt fast nur aus dem Jahr 2025.
+- **Am meisten Geld kosten die Zinsen für den Hebel und die Leerverkäufe.** Die großen Einbrüche kommen aber vom Index mit Hebel, und die Leerverkäufe machen sie kleiner (siehe „Wo Geld verloren geht“).
 - **Das Sprachmodell Sonnet handelte zum Vergleich mit und war nicht besser.** In sieben Wochen verlor es 11,4 %, der Bot 9,9 %, der S&P 500 3,4 %.
-- **Was den Bot verbessern könnte**, steht mit Zahlen im Abschnitt „Vorschläge“. Eingebaut ist davon noch nichts.
+- **Was den Bot verbessern könnte**, steht mit Zahlen im Abschnitt „Vorschläge“. Die ersten beiden laufen als „Bot mit Gold“ in einem eigenen Übungskonto mit, am Bot selbst ist nichts geändert.
 
 ## Wie getestet wurde
 
@@ -65,6 +67,32 @@ Von 2015 bis zum 18.12.2025 hat der Bot in der Rückrechnung 2.222-mal gekauft u
 - **Mit zusätzlich 100 € im Monat** wären 14.200 € eingezahlt worden und 38.932 € im Konto gewesen, mit dem S&P 500 35.350 €. Zwischendurch waren einmal 9.334 € Gewinn wieder weg.
 - **Eine höhere Prognose machte einen einzelnen Kauf nicht treffsicherer.** Von den 445 Käufen mit der höchsten Prognose schlugen 44 % den Index, von den übrigen 52 %. Bei zufällig gewählten Aktien wären es 47 % gewesen.
 
+## Wo Geld verloren geht
+
+Gerechnet für den Bot von Januar 2015 bis zum 18.12.2025 mit 1.000 € Einsatz und 100 € im Monat. Dasselbe für alle Strategien, für einzelne Jahre und für das Übungskonto steht im Dashboard unter „Verluste“.
+
+| | alle Monate mit Verlust | alle Monate mit Gewinn | unterm Strich |
+|---|---|---|---|
+| Zinsen und Gebühren | −7.152 € | – | **−7.152 €** |
+| Leerverkäufe | −25.206 € | +19.758 € | **−5.448 €** |
+| Handelskosten | −1.468 € | – | **−1.468 €** |
+| Käufe | −8.042 € | +14.643 € | **+6.602 €** |
+| Index mit Hebel | −33.443 € | +65.642 € | **+32.199 €** |
+
+Die größten Einbrüche, in Prozent des Kontos beim letzten Höchststand:
+
+| | Index mit Hebel | Käufe | Leerverkäufe | Kosten und Zinsen | zusammen |
+|---|---|---|---|---|---|
+| Februar bis März 2020 | −29,1 % | −11,3 % | +16,1 % | −0,4 % | **−24,8 %** |
+| November 2024 bis April 2025 | −22,2 % | −5,1 % | +5,9 % | −2,7 % | **−24,0 %** |
+| Dezember 2021 bis März 2023 | −29,2 % | −1,9 % | +10,6 % | −2,8 % | **−23,3 %** |
+| Oktober bis Dezember 2018 | −25,2 % | −7,0 % | +14,3 % | −1,0 % | **−18,8 %** |
+
+- **Über die Jahre kosten die Zinsen am meisten.** Sie sind der Preis für den Hebel, und der Index mit Hebel hat trotzdem den größten Gewinn gebracht.
+- **Leerverkäufe verlieren auf Dauer Geld, weil Aktien meistens steigen.** Von 1.438 endeten 777 mit Verlust. Am schlimmsten war 2019 mit −24 % des Kontos, am besten 2015 mit +17 %.
+- **Auch die größten Einzelverluste sind Leerverkäufe**: SoFi −513 €, Enovix −484 €, Revolution Medicines −421 €, Bloom Energy −382 €. Steigt der Kurs, ist der Verlust nach oben offen.
+- **Weglassen lohnt sich trotzdem nicht.** Ohne Leerverkäufe wären es 14,5 statt 15,3 % pro Jahr gewesen, bei einem größten Einbruch von −34,7 statt −24,8 %. Bei „Bot mit Gold“ brächte das Weglassen etwas mehr Ertrag (19,3 statt 18,5 %), aber Einbrüche bis −46 statt −31 %.
+
 ## Zweite Strategie: Volles Risiko
 
 Statt 50 kleiner Positionen kauft sie wenige Aktien, die beste zuerst. Je höher der erwartete Gewinn und je ruhiger der Kurs, desto größer der Einsatz, bis zu 100 % des Kontos in einer Aktie. Meist hält sie zwei oder drei. Die Rangliste ist dieselbe wie beim Bot. Leerverkäufe gibt es nicht, der Index mit Hebel bleibt, auch auf Kredit.
@@ -93,6 +121,36 @@ Die Regeln standen vor dem Test des letzten Jahres fest, die erste Zahl gilt (Au
 - **Sie kann etwas mehr Geld einsetzen, als im Konto liegt.** Gehaltene Aktien passt sie erst an, wenn sie deutlich vom Ziel abweichen. An gut einem Viertel der Tage steckten deshalb mehr als 100 % in Aktien, höchstens 126 %. Mit dem Index zusammen waren es im Mittel 121 %, höchstens 142 % des Kontos. Die Zinsen dafür sind eingerechnet.
 
 Ob sie etwas taugt, zeigt ihr eigenes Übungskonto. Es startet am 23. Dezember 2026 mit 1.000 €.
+
+## Dritte Strategie: Bot mit Gold
+
+Sie macht alles wie der Bot, mit zwei Unterschieden:
+
+- **Mehr Marktrisiko.** In ruhigen, steigenden Märkten darf der Index-Teil bis zum Dreifachen des Kontos wirken statt bis zum Zweifachen.
+- **Gold als zweites Standbein.** Solange Gold über seinem 200-Tage-Schnitt liegt, kauft sie es auf Kredit dazu, bei ruhigem Goldpreis mehr, bei unruhigem weniger. In der Rückrechnung hielt sie es an zwei von drei Tagen, im Mittel für 44 % des Kontos, höchstens für 79 %.
+
+| | pro Jahr | größter Verlust | aus 1.000 € wurden |
+|---|---|---|---|
+| **Entwicklung 2015 bis 2025** | | | |
+| Bot mit Gold | 18,5 % | −31,2 % | 6.419 € |
+| dasselbe ohne Gold | 17,2 % | −27,9 % | 5.665 € |
+| dasselbe mit dem Marktrisiko des Bots | 16,9 % | −27,0 % | 5.518 € |
+| Bot | 15,3 % | −24,8 % | 4.735 € |
+| S&P 500 | 13,4 % | −32,0 % | 3.948 € |
+| **Letztes Jahr, einmaliger Test** | | | |
+| Bot mit Gold | +14,3 % | −18,5 % | 1.143 € |
+| S&P 500 | +9,3 % | −11,2 % | 1.093 € |
+
+Die Regeln standen fest, bevor das letzte Jahr gerechnet wurde (Ausgabe in `data/results_schlusstest_gold_2026-12-22/`). Ganz unberührt war das Jahr nicht: Die Rangliste war dort schon mit dem Bot geprüft worden, neu waren nur das höhere Marktrisiko und das Gold. Der Bot kommt mit denselben berichtigten Daten im selben Jahr auf +10,5 %.
+
+- **Bis Ende 2024 brachte das Gold nichts:** 17,9 % pro Jahr mit Gold, 18,3 % ohne. Erst 2025 half es deutlich (+24,1 statt +5,4 %), im letzten Jahr noch etwas (+14,3 statt +12,4 %).
+- **In einer langen Krise wird es teuer.** Seit 1951 gerechnet hätte allein der Index-Teil auf dieser Stufe zeitweise rund 70 % verloren, beim Bot sind es gut 50 %. In der Zeit von 2015 bis 2026 kam so eine Krise nicht vor.
+- **Zufall:** Kaum merklich andere Punktzahlen ergeben 17,7 bis 19,2 % pro Jahr für 2015 bis 2025 und 12,7 bis 18,2 % für das letzte Jahr.
+- **Gold immer zu halten** sah bis 2025 noch besser aus (20,2 %), im letzten Jahr war es schlechter (+9,1 %).
+- **Mit zusätzlich 100 € im Monat** wären aus 14.200 € Einzahlungen 50.862 € geworden, mit dem S&P 500 35.350 €. Zwischendurch waren einmal 10.556 € Gewinn wieder weg.
+- **Das Übungskonto startet ohne Gold**, denn Gold liegt im Dezember 2026 rund 16 % unter seinem 200-Tage-Schnitt. Bis sich das ändert, unterscheidet es sich vom Bot nur durch das höhere Marktrisiko.
+
+Auch dieses Konto startet am 23. Dezember 2026 mit 1.000 €.
 
 ## Sonnet zum Vergleich
 
@@ -138,7 +196,7 @@ Was den Bot besser machen könnte, gerechnet nur mit den Jahren 2015 bis 2025. W
 
 **Nichts bringen**: Anleihen und Rohstoffe auf Kredit, weniger Leerverkäufe, Aktien doppelt so lange halten (14,5 %). Dass sowohl 15 als auch 40 Aktien besser aussehen als 25, zeigt, wie viel Zufall in solchen Unterschieden steckt.
 
-Am sinnvollsten wäre, die ersten beiden Vorschläge als eigenes Übungskonto mitlaufen zu lassen. Die Regeln der laufenden Konten bleiben, wie sie sind, sonst sagt deren Ergebnis nichts mehr aus.
+Die ersten beiden Vorschläge laufen seit dem 22. Dezember 2026 zusammen als eigenes Übungskonto mit (siehe „Dritte Strategie: Bot mit Gold“). Fertig gebaut kamen 18,5 statt der 19,4 % aus dieser Tabelle heraus, weil dort die Zinsen für das Gold zu niedrig angesetzt waren und etwas Sicherheitsabstand beim Kredit fehlte. Die Regeln der anderen Konten bleiben, wie sie sind, sonst sagt deren Ergebnis nichts mehr aus.
 
 ## Nach Steuern
 
@@ -149,14 +207,17 @@ Der Bot muss fast jeden Gewinn im selben Jahr versteuern, ein gewöhnlicher ETF 
 | **1.000 € und 100 € im Monat, 14.200 € eingezahlt** | | |
 | Bot | 38.932 € | 33.245 € |
 | Volles Risiko | 35.235 € | 30.334 € |
+| Bot mit Gold | 50.862 € | 40.459 € |
 | S&P-500-ETF | 35.350 € | 31.709 € |
 | **1.000 € auf einmal** | | |
 | Bot | 4.735 € | 4.563 € |
 | Volles Risiko | 4.446 € | 4.421 € |
+| Bot mit Gold | 6.419 € | 6.065 € |
 | S&P-500-ETF | 3.948 € | 3.667 € |
 | **20.000 € auf einmal** | | |
 | Bot | 94.697 € | 70.003 € |
 | Volles Risiko | 88.911 € | 65.815 € |
+| Bot mit Gold | 128.382 € | 87.418 € |
 | S&P-500-ETF | 78.959 € | 68.337 € |
 
 Bei 1.000 € fängt der Freibetrag fast alles ab. Je mehr Geld im Konto ist, desto kleiner wird der Vorsprung des Bots, und „Volles Risiko“ fällt hinter den einfachen ETF zurück. Nicht enthalten sind die Vorabpauschale beim ETF und die Regel, dass Verluste aus Aktien nur mit Gewinnen aus Aktien verrechnet werden.
@@ -217,10 +278,10 @@ Bei der zweiten Prüfung am 22. Dezember 2026 fielen rund 20 Fehler auf, die den
 
 ## Grenzen
 
-- **Größere Verluste sind möglich.** 2015 bis 2026 gab es keine lange Krise. Seit 1951 gerechnet verlor allein der Index-Teil auf Stufe 2,0 zeitweise 51 %, auf Stufe 1,0 waren es 34 %.
+- **Größere Verluste sind möglich.** 2015 bis 2026 gab es keine lange Krise. Seit 1951 gerechnet verlor allein der Index-Teil auf Stufe 2,0 zeitweise 51 %, auf Stufe 1,0 waren es 34 %, auf Stufe 3,0 („Bot mit Gold“) rund 70 %.
 - **Verschwundene Firmen**: Von den kleineren Firmen, die vor 2023 pleitegingen oder übernommen wurden, fehlt ein Teil. Das macht Ergebnisse meist etwas zu gut.
 - **Nachrichten von 2024**: Dafür gibt es fast keine freien Archive. Ab 2025 fehlen die Nachrichten verschwundener Firmen.
 - **Übernahmen**: Die größten Einzelverluste entstanden, wenn eine leerverkaufte Firma über Nacht übernommen wurde.
 - **Das Sprachmodell** auf dem eigenen Rechner lässt sich nicht ehrlich an der Vergangenheit testen, weil es sie aus dem Training kennen kann. Es kommentiert deshalb nur. Seine Noten werden gespeichert und mit dem verglichen, was danach passiert.
 
-Was beide Strategien wirklich können, zeigen erst die Übungskonten. Das des Bots läuft seit dem 22. Dezember 2026, das von „Volles Risiko“ und das von Sonnet starten einen Tag später. Der Vergleich aller Konten mit dem S&P 500 steht im Dashboard unter „Ergebnis“.
+Was die drei Strategien wirklich können, zeigen erst die Übungskonten. Das des Bots läuft seit dem 22. Dezember 2026, die anderen beiden und das von Sonnet starten einen Tag später. Der Vergleich aller Konten mit dem S&P 500 steht im Dashboard unter „Ergebnis“.
