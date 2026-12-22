@@ -1,0 +1,220 @@
+"""Paper account: trades the plan with play money at real prices and real costs.
+
+This is the only test that cannot be fooled by hindsight. Orders are written down
+before the opening auction and filled at the official opening price of that day,
+minus spread, slippage and overnight interest, exactly as in the simulator.
+
+Values are kept in account currency per position. Shares and ETFs are paid for
+with own cash; short positions are CFDs whose gains and losses are settled daily.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+import config
+from src.portfolio.builder import Costs, Rules
+
+DB = config.JOURNAL_DIR / "paper.sqlite"
+CORE, LEVERED = "INDEX", "INDEX_HEBEL"          # S&P 500 ETF and leveraged ETF
+START_CASH = 1000.0
+STALE_DAYS = 5                                  # no quote for a week: paid out at the last price
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS account (
+    day TEXT PRIMARY KEY, equity REAL NOT NULL, ret REAL, cost REAL, financing REAL,
+    pnl_long REAL, pnl_short REAL, pnl_core REAL, long REAL, short REAL, core REAL,
+    benchmark REAL, positions_json TEXT NOT NULL, marks_json TEXT NOT NULL DEFAULT '{}');
+CREATE TABLE IF NOT EXISTS orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, trade_day TEXT NOT NULL, symbol TEXT NOT NULL,
+    action TEXT NOT NULL, value REAL NOT NULL, ref_day TEXT, ref_price REAL, shares REAL, reason TEXT,
+    decided_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'offen',
+    fill_price REAL, fill_value REAL, cost REAL);
+CREATE INDEX IF NOT EXISTS idx_orders_day ON orders(trade_day);
+CREATE TABLE IF NOT EXISTS trades (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT NOT NULL, side TEXT NOT NULL,
+    opened TEXT NOT NULL, closed TEXT, invested REAL NOT NULL, pnl REAL NOT NULL DEFAULT 0, reason TEXT);
+CREATE TABLE IF NOT EXISTS opinions (
+    day TEXT NOT NULL, symbol TEXT NOT NULL, score REAL, kind TEXT, text TEXT, model TEXT,
+    PRIMARY KEY(day, symbol));
+"""
+
+
+@dataclass
+class State:
+    day: str | None                              # last settled trading day
+    equity: float
+    positions: dict[str, float] = field(default_factory=dict)      # symbol -> value (short < 0)
+    benchmark: float = 1.0                       # value of 1.0 held in the S&P 500 since the start
+    marks: dict[str, str] = field(default_factory=dict)            # symbol -> day of the price behind its value
+
+    def weights(self) -> dict[str, float]:
+        return {s: v / self.equity for s, v in self.positions.items()}
+
+
+@dataclass
+class Quote:
+    """Adjusted prices of one share around a trading day."""
+    prev: float
+    open: float
+    close: float
+    adv: float = 0.0
+
+
+@contextmanager
+def connect(path: Path = DB):
+    con = sqlite3.connect(str(path))
+    con.row_factory = sqlite3.Row
+    con.executescript(SCHEMA)
+    try:
+        yield con
+        con.commit()
+    finally:
+        con.close()
+
+
+def load_state(path: Path = DB, start_capital: float = START_CASH) -> State:
+    with connect(path) as c:
+        r = c.execute("SELECT * FROM account ORDER BY day DESC LIMIT 1").fetchone()
+    if r is None:
+        return State(None, start_capital)
+    return State(r["day"], r["equity"], json.loads(r["positions_json"]), r["benchmark"], json.loads(r["marks_json"]))
+
+
+def place_orders(trade_day: str, orders: list[dict], decided_at: str, path: Path = DB) -> None:
+    """Replace the open orders by a new decision. Orders of an earlier day have
+    already reached their auction; they must be settled and can never be replaced."""
+    with connect(path) as c:
+        busy = c.execute("SELECT MIN(trade_day) FROM orders WHERE status = 'offen' AND trade_day < ?",
+                         (trade_day,)).fetchone()[0]
+        if busy:
+            raise RuntimeError(f"Orders vom {busy} sind noch nicht abgerechnet")
+        c.execute("DELETE FROM orders WHERE status = 'offen'")
+        c.executemany(
+            "INSERT INTO orders (trade_day, symbol, action, value, ref_day, ref_price, shares, reason, decided_at)"
+            " VALUES (:trade_day, :symbol, :action, :value, :ref_day, :ref_price, :shares, :reason, :decided_at)",
+            [{"ref_day": None, "ref_price": None, "shares": None, "reason": "", **o, "trade_day": trade_day,
+              "decided_at": decided_at} for o in orders])
+
+
+def settle_day(state: State, day: str, orders: list[dict], quotes: dict[str, Quote], index: Quote, rf: float,
+               nights: int, costs: Costs, rules: Rules, stale: set[str] = frozenset()) -> tuple[State, dict, list[dict]]:
+    """One trading day: overnight move, orders at the open, move until the close.
+
+    `orders` hold signed values at the previous close (+ buy, - sell).
+    `stale`  shares without a quote for days; they are paid out at the last price.
+    """
+    pos = dict(state.positions)
+    equity = state.equity
+    pnl = {"long": 0.0, "short": 0.0, "core": 0.0}
+    moves: dict[str, float] = {}
+
+    def ratio(s: str, a: str, b: str) -> float:
+        if s in (CORE, LEVERED):
+            r = getattr(index, b) / getattr(index, a) - 1
+            return max(1 + r * (rules.lever if s == LEVERED else 1.0), 0.0)
+        q = quotes.get(s)
+        if q is None or not np.isfinite(getattr(q, a)) or not np.isfinite(getattr(q, b)) or getattr(q, a) <= 0:
+            return 1.0
+        return getattr(q, b) / getattr(q, a)
+
+    def move(a: str, b: str) -> None:
+        nonlocal equity
+        for s, v in pos.items():
+            d = v * (ratio(s, a, b) - 1)
+            pos[s] = v + d
+            equity += d
+            moves[s] = moves.get(s, 0.0) + d
+            pnl["core" if s in (CORE, LEVERED) else "long" if v > 0 else "short"] += d
+
+    # 1. the night(s) before: interest on what is held, then the opening gap
+    long = sum(v for s, v in pos.items() if v > 0 and s not in (CORE, LEVERED))
+    short = -sum(v for v in pos.values() if v < 0)
+    c1, c3 = pos.get(CORE, 0.0), pos.get(LEVERED, 0.0)
+    credit = max(0.0, (c1 + c3 + long + rules.reserve * short - equity) / (1 - rules.reserve))
+    fin = ((rf + costs.fin_long) * credit - (rf - costs.fin_short) * short + costs.etf_fee * c1
+           + costs.lever_cost(rules.lever, rf) * rules.lever * c3) * nights / 365.0
+    move("prev", "open")
+    equity -= fin
+    at_open = equity
+    # 2. orders at the opening auction
+    fills, total_cost = [], 0.0
+    for o in orders:
+        s = o["symbol"]
+        if s not in (CORE, LEVERED):
+            q = quotes.get(s)
+            if q is None or not np.isfinite(q.open) or q.open <= 0 or not np.isfinite(q.prev) or q.prev <= 0:
+                fills.append({**o, "status": "nicht ausgeführt", "fill_value": 0.0, "cost": 0.0, "fill_price": None})
+                continue
+        value = o["value"] * ratio(s, "prev", "open")
+        bps = costs.index_bps * 1e-4 * costs.spread_mult if s in (CORE, LEVERED) \
+            else float(costs.one_way(np.array([quotes[s].adv]))[0])
+        cost = abs(value) * bps
+        new = pos.get(s, 0.0) + value
+        pos[s] = 0.0 if abs(new) < 0.01 else new
+        total_cost += cost
+        price = o.get("ref_price")
+        fills.append({**o, "status": "ausgeführt", "fill_value": value, "cost": cost,
+                      "fill_price": price * ratio(s, "prev", "open") if price else None})
+    equity -= total_cost
+    # 3. from the open to the close
+    move("open", "close")
+    pos = {s: v for s, v in pos.items() if v != 0.0 and s not in stale}
+    ret = equity / state.equity - 1
+    row = {"day": day, "equity": equity, "at_open": at_open, "ret": ret, "cost": total_cost, "financing": fin,
+           "pnl_long": pnl["long"], "pnl_short": pnl["short"], "pnl_core": pnl["core"],
+           "long": sum(v for s, v in pos.items() if v > 0 and s not in (CORE, LEVERED)) / equity,
+           "short": -sum(v for v in pos.values() if v < 0) / equity,
+           "core": (pos.get(CORE, 0.0) + rules.lever * pos.get(LEVERED, 0.0)) / equity, "moves": moves}
+    first = state.day is None
+    bench = state.benchmark * (index.close / index.open if first else index.close / index.prev)
+    marks = {s: day if s in (CORE, LEVERED) or (s in quotes and np.isfinite(quotes[s].close))
+             else state.marks.get(s, day) for s in pos}
+    return State(day, equity, pos, bench, marks), row, fills
+
+
+def book(state: State, row: dict, fills: list[dict], path: Path = DB) -> None:
+    """Write the settled day, its fills and the running result of every position."""
+    with connect(path) as c:
+        c.execute("INSERT OR REPLACE INTO account VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (row["day"], row["equity"], row["ret"], row["cost"], row["financing"], row["pnl_long"],
+                   row["pnl_short"], row["pnl_core"], row["long"], row["short"], row["core"], state.benchmark,
+                   json.dumps(state.positions), json.dumps(state.marks)))
+        for f in fills:
+            c.execute("UPDATE orders SET status = ?, fill_price = ?, fill_value = ?, cost = ? WHERE id = ?",
+                      (f["status"], f["fill_price"], f["fill_value"], f["cost"], f["id"]))
+        done = {f["symbol"]: f for f in fills if f["status"] == "ausgeführt"}
+        opened = {r["symbol"]: dict(r) for r in c.execute("SELECT * FROM trades WHERE closed IS NULL")}
+        for s in set(row["moves"]) | set(done) | set(opened):
+            now = state.positions.get(s, 0.0)
+            side = "kauf" if (now or (done.get(s) or {}).get("value", 0)) > 0 else "leer"
+            t = opened.get(s)
+            cost = (done.get(s) or {}).get("cost") or 0.0
+            gain = row["moves"].get(s, 0.0) - cost
+            if t and now and (t["side"] == "kauf") != (now > 0):          # turned from long to short
+                c.execute("UPDATE trades SET closed = ?, pnl = pnl + ? WHERE id = ?", (row["day"], gain, t["id"]))
+                t, gain = None, 0.0
+            if t is None and now:
+                c.execute("INSERT INTO trades (symbol, side, opened, invested, pnl, reason) VALUES (?,?,?,?,?,?)",
+                          (s, side, row["day"], abs(now), gain, (done.get(s) or {}).get("reason", "")))
+            elif t is not None:
+                c.execute("UPDATE trades SET pnl = pnl + ?, invested = MAX(invested, ?), closed = ? WHERE id = ?",
+                          (gain, abs(now), None if now else row["day"], t["id"]))
+
+
+def open_orders(path: Path = DB) -> pd.DataFrame:
+    with connect(path) as c:
+        return pd.read_sql_query("SELECT * FROM orders WHERE status = 'offen' ORDER BY ABS(value) DESC", c)
+
+
+def table(name: str, path: Path = DB) -> pd.DataFrame:
+    if name not in ("account", "orders", "trades", "opinions"):
+        raise ValueError(name)
+    with connect(path) as c:
+        return pd.read_sql_query(f"SELECT * FROM {name}", c)

@@ -1,0 +1,107 @@
+"""Explains in plain German why a share is ranked high or low.
+
+The ranking is a sum of eleven groups of signals. Each contributes a known number,
+so the explanation is not a guess about a black box but the calculation itself.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from src.model.ranking import CLIP, FAST_REACH, SLOW_RATE, Ranking, speed
+
+WHAT = {
+    "Trend": "läuft seit Monaten besser oder schlechter als der Markt",
+    "Quartalszahlen": "Reaktion auf die letzten Zahlen und Gewinnüberraschung",
+    "Nachrichten": "Ton der Schlagzeilen, Analysten, Insiderkäufe, gelernte Wirkung ähnlicher Meldungen",
+    "Nachbarn": "was gerade bei verbundenen Firmen passiert",
+    "Umkehr": "kurzfristige Übertreibung ohne Nachricht",
+    "Qualität": "Ertragskraft und saubere Bilanz im Vergleich zur Branche",
+    "Bewertung": "günstig oder teuer im Vergleich zur Branche",
+    "Ruhe": "ruhige Aktien werden unterschätzt, wilde überschätzt",
+    "Substanz": "Gewinn, Kassenzufluss und Schulden",
+    "Verwässerung": "neue Aktien ausgegeben oder zurückgekauft, Alter der Firma",
+    "Saison & Umsatz": "gleicher Monat in früheren Jahren, ungewöhnlicher Handel",
+}
+
+
+def contributions(r: Ranking, t: int, horizon: int = 40) -> dict[str, np.ndarray]:
+    """Points per group and company on row `t`; 1 point = one standard deviation of the total."""
+    raw = {g: np.nan_to_num(v[t]) * (SLOW_RATE * horizon if speed(g) == "slow" else FAST_REACH)
+           for g, v in r.parts.items()}
+    total = SLOW_RATE * horizon * np.clip(r.slow[t], -CLIP, CLIP) + FAST_REACH * np.clip(r.fast[t], -CLIP, CLIP)
+    unit = float(np.nanstd(total)) or 1.0
+    return {g: v / unit for g, v in raw.items()}
+
+
+def _pct(v: float, digits: int = 0) -> str:
+    return f"{v * 100:+.{digits}f} %".replace(".", ",")
+
+
+def _count(n: float, one: str, many: str) -> str:
+    n = int(round(n))
+    return f"{n} {one if n == 1 else many}"
+
+
+def facts(x, t: int) -> pd.DataFrame:
+    """The numbers behind the explanation, one row per company."""
+    m, f = x.m, x.feats
+    c = pd.DataFrame(m.ac).ffill(limit=5).to_numpy(np.float32)
+    back = lambda n: c[t - 1] / c[max(t - 1 - n, 0)] - 1
+    age = f["earn_age"][t]
+    return pd.DataFrame({
+        "price": m.px[t - 1], "day_1": back(1), "day_5": back(5), "day_21": back(21), "year": back(252),
+        "off_high": f["off_high"][t], "own_5": f["res_5"][t], "vol": x.ivol[t], "adv": m.adv[t], "beta": x.beta[t],
+        "earn_age": age, "reaction": f["ear"][t] / np.maximum(0.5 ** (age / 30), 1e-3), "surprise": f["surprise"][t],
+        "tone": f["tone_21"][t], "tone_change": f["tone_change"][t],
+        "up": f["n_upgrade"][t] + f["n_target_up"][t], "down": f["n_downgrade"][t] + f["n_target_down"][t],
+        "insiders": np.expm1(f["ins_buy"][t]), "peers_21": f["peer_ret_21"][t], "roe": f["q_roe"][t],
+        "gross": f["q_gross"][t], "fcf": f["val_fcf"][t], "profit": f["s_profit"][t], "cash": f["s_cash"][t],
+        "issued": f["issuance"][t], "age": f["age"][t]}, index=m.ids)
+
+
+def _phrase(g: str, up: bool, v: pd.Series, friends: list[str]) -> str:
+    ok = lambda k: np.isfinite(v[k])
+    if g == "Trend":
+        if ok("year"):
+            return f"Kurs {_pct(v.year)} in einem Jahr" + (f", {abs(v.off_high) * 100:.0f} % unter dem Hoch"
+                                                          if ok("off_high") else "")
+        return "starker Trend" if up else "schwacher Trend"
+    if g == "Quartalszahlen":
+        if ok("earn_age") and v.earn_age < 63 and ok("reaction") and (v.reaction > 0) == up:
+            return f"Kurs nach den letzten Zahlen {_pct(v.reaction, 1)} gegenüber der Branche"
+        return "Gewinn wächst stärker als in der Branche" if up else "Gewinn entwickelt sich schlechter als in der Branche"
+    if g == "Nachrichten":
+        if up and v.up > v.down:
+            return f"Analysten zuversichtlicher ({_count(v.up, 'Anhebung', 'Anhebungen')} in zwei Wochen)"
+        if not up and v.down > v.up:
+            return f"Analysten skeptischer ({_count(v.down, 'Senkung', 'Senkungen')} in zwei Wochen)"
+        if up and v.insiders >= 1:
+            return f"{_count(v.insiders, 'Insider kauft', 'Insider kaufen')} eigene Aktien"
+        return "Nachrichten freundlicher als üblich" if up else "Nachrichten schlechter als üblich"
+    if g == "Nachbarn":
+        who = f" ({', '.join(friends)})" if friends else ""
+        if ok("peers_21") and (v.peers_21 > 0) == up:
+            return f"verbundene Firmen{who} {_pct(v.peers_21, 1)} im letzten Monat"
+        return f"gute Signale bei verbundenen Firmen{who}" if up else f"schlechte Signale bei verbundenen Firmen{who}"
+    if g == "Umkehr":
+        if ok("own_5") and (v.own_5 < 0) == up and abs(v.own_5) > 0.01:
+            return f"in 5 Tagen {_pct(v.own_5, 1)} gegenüber Markt und Branche, Gegenbewegung wahrscheinlich"
+        return "zuletzt zu stark gefallen" if up else "zuletzt zu stark gestiegen"
+    return {
+        ("Qualität", True): "verdient mehr als die Branche", ("Qualität", False): "verdient weniger als die Branche",
+        ("Bewertung", True): "günstig im Vergleich zur Branche", ("Bewertung", False): "teuer im Vergleich zur Branche",
+        ("Ruhe", True): f"ruhiger Kurs (eigene Schwankung {v.vol * 100:.1f} % am Tag)".replace(".", ","),
+        ("Ruhe", False): f"unruhiger Kurs (eigene Schwankung {v.vol * 100:.1f} % am Tag)".replace(".", ","),
+        ("Substanz", True): "macht Gewinn und nimmt Geld ein",
+        ("Substanz", False): "schwache Ertrags- und Kassenlage",
+        ("Verwässerung", True): "gibt kaum neue Aktien aus", ("Verwässerung", False): "gibt viele neue Aktien aus oder ist jung an der Börse",
+        ("Saison & Umsatz", True): "um diese Jahreszeit meist stark", ("Saison & Umsatz", False): "um diese Jahreszeit meist schwach",
+    }[(g, up)]
+
+
+def explain(points: pd.Series, v: pd.Series, friends: list[str], long: bool, n: int = 3) -> str:
+    """The strongest arguments for buying (long=True) or selling short, in one line."""
+    s = points.sort_values(ascending=not long)
+    s = s[s > 0.15] if long else s[s < -0.15]
+    return "; ".join(_phrase(g, long, v, friends) for g in s.index[:n]) or "viele kleine Gründe, keiner sticht heraus"
