@@ -10,7 +10,7 @@ import pytest
 from src.explain import reasons, review
 from src.features import panel
 from src.model.ranking import Ranking, speed
-from src.portfolio import savings, simulator
+from src.portfolio import savings, settings, simulator, strategies
 from src.portfolio.builder import Costs, Rules
 
 START, STOP = 300, 500
@@ -40,9 +40,8 @@ def ranking(market) -> Ranking:
     return Ranking(std("slow"), std("fast"), parts, pd.DataFrame())
 
 
-def played(m, signal, r):
+def played(m, signal, r, rules=replace(Rules(), dial=1.0)):
     score = r.alpha(np.ones(m.shape, np.float32), review.HORIZON)
-    rules = replace(Rules(), dial=1.0)
     res = simulator.simulate(m, score, signal[1], signal[2], START, STOP, Costs(), rules, rf=np.zeros(len(m.days)))
     x = look(m, signal)
     d = review.trades(x, r, score, res.weights[:len(res.daily)], res.daily["equity"].to_numpy(), START, rules)
@@ -127,6 +126,21 @@ def test_the_main_reason_speaks_for_the_trade(market, signal, ranking):
     own = np.array([points.at[i, g] for i, g in d["main"].items()])
     assert (np.where(d["long"], own, -own) > 0).all()
     assert d.loc[d["long"], "rank"].max() <= 75 and (d["of"] - d["rank"])[~d["long"]].max() <= 75
+
+
+@pytest.mark.parametrize("leave, reason", [(2.5, "better shares"), (0.3, "rank")])      # patient and impatient
+def test_big_bets_say_how_big_and_why_they_end(market, signal, ranking, leave, reason):
+    rules = replace(settings.load(strategies.RISK.config).rules, leave=leave)
+    d, res, score, x = played(market, signal, ranking, rules)
+    assert d["long"].all() and d["why"].str.match(r"\d+ % des Kontos: erwartet \+").all()
+    assert (d["most"] >= d["weight"]).all() and d["most"].max() == pytest.approx(res.weights.max())
+    early = d["why_closed"].str.contains("noch besser bewertete|zu klein geworden")
+    assert d["closed"].notna().sum() > 3 and early.any() == (reason == "better shares")
+    liquid = x.ok & (market.adv >= rules.min_adv)
+    for r in d[d["closed"].notna()].itertuples():                       # the reason fits the rank among the shares it may buy
+        t, j = market.days.get_loc(r.closed), market.ids.index(r.symbol)
+        good = liquid[t, j] and (score[t, liquid[t]] > score[t, j]).sum() < rules.names * rules.leave
+        assert good == early[r.Index]
 
 
 GROUPS = list(reasons.WHAT)

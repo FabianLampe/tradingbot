@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 
 from src.data import listings, universe, us_universe
+from src.portfolio import strategies
 from src.runtime import paper
 from src.storage import db
 
@@ -27,9 +28,6 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(listings.sec_events, "EVENTS", tmp_path / "events.parquet")
     monkeypatch.setattr(listings, "TABLES", {tmp_path / "events.parquet": ["symbol", "accession_no", "item"]})
     monkeypatch.setattr(listings, "LISTS", {tmp_path / "cik.csv": ["symbol", "cik"]})
-    monkeypatch.setattr(paper, "DB", tmp_path / "paper.sqlite")
-    for f in (paper.rename, paper.symbols, paper.load_state, paper.open_orders):
-        monkeypatch.setattr(f, "__defaults__", (paper.DB, *f.__defaults__[1:]))
     pd.DataFrame([["OLDT", "yahoo", "1", "Old Name", "10", "Tech", "Chips"], ["NEWT", "fnspid", "9", "Someone Else", "10", "Tech", "Chips"],
                   ["KEEP", "yahoo", "2", "Keep Inc", "20", "Energy", "Oil"]],
                  columns=["symbol", "source", "cik", "name", "sic", "sector", "industry"]).to_csv(tmp_path / "us.csv", index=False)
@@ -56,11 +54,11 @@ def test_a_new_ticker_is_accepted_only_if_the_prices_agree(world):
 
 
 def test_a_company_is_renamed_everywhere_and_the_earlier_owner_makes_room(world, monkeypatch):
-    with paper.connect(paper.DB) as c:
+    with paper.connect(strategies.BOT.account) as c:
         c.execute("INSERT INTO account (day, equity, benchmark, positions_json, marks_json) VALUES ('2026-11-20', 1000, 1, ?, ?)",
                   (json.dumps({"OLDT": 20.0, "KEEP": -10.0, "INDEX": 5.0}), json.dumps({"OLDT": "2026-11-20"})))
         c.execute("INSERT INTO trades (symbol, side, opened, invested) VALUES ('OLDT', 'kauf', '2026-11-01', 20)")
-    paper.place_orders("2026-11-23", [{"symbol": "OLDT", "action": "Verkaufen", "value": -20.0}], "2026-11-20T22:00", paper.DB)
+    paper.place_orders("2026-11-23", [{"symbol": "OLDT", "action": "Verkaufen", "value": -20.0}], "2026-11-20T22:00", strategies.BOT.account)
     monkeypatch.setattr(listings, "new_tickers", lambda listed, live: {"OLDT": "NEWT"})
     then = db.read_prices("OLDT")
     listings.follow_tickers(LISTED, ["OLDT", "KEEP"], log=lambda m: None)
@@ -72,9 +70,10 @@ def test_a_company_is_renamed_everywhere_and_the_earlier_owner_makes_room(world,
     assert db.read_prices("NEWT.OLD").index[0].year == 2015
     events = pd.read_parquet(world / "events.parquet").set_index("accession_no")["symbol"].to_dict()
     assert events == {"a": "NEWT", "b": "NEWT.OLD", "c": "KEEP"}
-    assert paper.load_state().positions == {"KEEP": -10.0, "INDEX": 5.0, "NEWT": 20.0} and paper.load_state().marks == {"NEWT": "2026-11-20"}
-    assert paper.open_orders()["symbol"].tolist() == ["NEWT"] and paper.symbols() == {"NEWT", "KEEP"}
-    assert paper.table("trades", paper.DB)["symbol"].tolist() == ["NEWT"]
+    db_, state = strategies.BOT.account, paper.load_state(strategies.BOT.account)
+    assert state.positions == {"KEEP": -10.0, "INDEX": 5.0, "NEWT": 20.0} and state.marks == {"NEWT": "2026-11-20"}
+    assert paper.open_orders(db_)["symbol"].tolist() == ["NEWT"] and paper.symbols(db_) == {"NEWT", "KEEP"}
+    assert paper.table("trades", db_)["symbol"].tolist() == ["NEWT"]
     # headlines of every age find the right company
     universe._read_tickers.cache_clear()
     assert [universe.series_id("NEWT", d) for d in ("2015-02-02", "2026-12-01")] == ["NEWT.OLD", "NEWT"]
@@ -86,18 +85,18 @@ def test_a_ticker_that_passes_from_one_company_to_the_next(world, monkeypatch):
     """KEEP becomes MOVED, and on the same weekend OLDT takes the free ticker KEEP."""
     monkeypatch.setattr(listings, "new_tickers", lambda listed, live: {"OLDT": "KEEP", "KEEP": "MOVED"})
     one, two = db.read_prices("OLDT"), db.read_prices("KEEP")
-    with paper.connect(paper.DB) as c:
+    with paper.connect(strategies.BOT.account) as c:
         c.execute("INSERT INTO account (day, equity, benchmark, positions_json, marks_json) VALUES ('2026-11-20', 1000, 1, ?, ?)",
                   (json.dumps({"OLDT": 20.0, "KEEP": -10.0}), json.dumps({"OLDT": "2026-11-19", "KEEP": "2026-11-20"})))
     paper.place_orders("2026-11-23", [{"symbol": "OLDT", "action": "Verkaufen", "value": -20.0},
-                                      {"symbol": "KEEP", "action": "Eindecken", "value": 10.0}], "2026-11-20T22:00", paper.DB)
+                                      {"symbol": "KEEP", "action": "Eindecken", "value": 10.0}], "2026-11-20T22:00", strategies.BOT.account)
     listings.follow_tickers(LISTED, ["OLDT", "KEEP"], log=lambda m: None)
     assert us_universe.registry()["cik"].to_dict() == {"KEEP": "1", "MOVED": "2", "NEWT": "9"}
     pd.testing.assert_frame_equal(db.read_prices("KEEP"), one, check_freq=False)
     pd.testing.assert_frame_equal(db.read_prices("MOVED"), two, check_freq=False)
-    state = paper.load_state()
+    state = paper.load_state(strategies.BOT.account)
     assert state.positions == {"KEEP": 20.0, "MOVED": -10.0} and state.marks == {"KEEP": "2026-11-19", "MOVED": "2026-11-20"}
-    assert paper.open_orders().set_index("symbol")["value"].to_dict() == {"KEEP": -20.0, "MOVED": 10.0}
+    assert paper.open_orders(strategies.BOT.account).set_index("symbol")["value"].to_dict() == {"KEEP": -20.0, "MOVED": 10.0}
     events = pd.read_parquet(world / "events.parquet").set_index("accession_no")["symbol"].to_dict()
     assert events == {"a": "KEEP", "b": "NEWT", "c": "MOVED"}
     universe._read_tickers.cache_clear()
@@ -131,12 +130,13 @@ def test_a_new_number_is_taken_over_unless_the_ticker_went_to_somebody_else(worl
     assert listings.new_numbers(listed, ["OLDT", "KEEP"]) == {}
 
 
-def test_the_paper_account_follows_a_rebuilt_register(world):
+def test_every_paper_account_follows_a_rebuilt_register(world):
     before = us_universe.registry()
-    paper.place_orders("2026-11-23", [{"symbol": "OLDT", "action": "Kaufen", "value": 20.0}], "2026-11-20T22:00", paper.DB)
+    for s in strategies.ALL:
+        paper.place_orders("2026-11-23", [{"symbol": "OLDT", "action": "Kaufen", "value": 20.0}], "2026-11-20T22:00", s.account)
     listings._replace(listings._csv(us_universe.REGISTRY).replace({"symbol": {"OLDT": "FRESH"}}), us_universe.REGISTRY)
     listings.follow_account(before, log=lambda m: None)
-    assert paper.open_orders()["symbol"].tolist() == ["FRESH"]
+    assert [paper.open_orders(s.account)["symbol"].tolist() for s in strategies.ALL] == [["FRESH"], ["FRESH"]]
 
 
 def test_the_industry_code_tells_the_sector():

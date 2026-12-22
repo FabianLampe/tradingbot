@@ -1,4 +1,5 @@
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -11,6 +12,16 @@ if str(ROOT) not in sys.path:
 
 from src.data import calendar                      # noqa: E402
 from src.features.panel import Market              # noqa: E402
+from src.portfolio import strategies               # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def invented_accounts(monkeypatch, tmp_path):
+    """No test may ever touch a real paper account."""
+    own = tuple(replace(s, account=tmp_path / s.account.name) for s in strategies.ALL)
+    monkeypatch.setattr(strategies, "ALL", own)
+    monkeypatch.setattr(strategies, "BOT", own[0])
+    monkeypatch.setattr(strategies, "RISK", own[1])
 
 
 @pytest.fixture(scope="session")

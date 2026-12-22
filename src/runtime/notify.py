@@ -8,6 +8,7 @@ import requests
 
 import config  # noqa: F401  (loads .env)
 from src.german import euro, percent
+from src.portfolio.strategies import Strategy
 from src.runtime import paper
 from src.runtime.paper import CORE, LEVERED
 
@@ -29,29 +30,29 @@ def send(text: str) -> bool:
         return False
 
 
-def orders_text(decision: dict, most: int = 12) -> str:
-    o = paper.open_orders()
-    day = pd.Timestamp(decision["trade_day"])
-    head = f"Plan für die Eröffnung am {day:%d.%m.%Y}" + (" (vorläufig)" if decision["provisional"] else "")
+def orders_text(s: Strategy, plan: dict, most: int = 12) -> str:
+    o = paper.open_orders(s.account)
+    day = pd.Timestamp(plan["trade_day"])
+    head = f"{s.name}: Plan für die Eröffnung am {day:%d.%m.%Y}" + (" (vorläufig)" if plan["provisional"] else "")
     if o.empty:
         return head + "\nKeine Orders nötig, alles bleibt wie es ist."
-    lines = [head, f"{len(o)} Orders, Marktrisiko {decision['market'].get('beta', 0):.2f}-fach".replace(".", ",")]
+    lines = [head, f"{len(o)} Orders, Marktrisiko {plan['market'].get('beta', 0):.2f}-fach".replace(".", ",")]
     for r in o.head(most).itertuples():
         lines.append(f"{r.action}: {LABEL.get(r.symbol, r.symbol)} {euro(abs(r.value))}")
     if len(o) > most:
         lines.append(f"… und {len(o) - most} weitere im Dashboard")
-    lines += [f"⚠️ {w}" for w in decision.get("warnings", [])]
+    lines += [f"⚠️ {w}" for w in plan.get("warnings", [])]
     return "\n".join(lines)
 
 
-def account_text() -> str:
-    a = paper.table("account")
+def account_text(s: Strategy) -> str:
+    a = paper.table("account", s.account)
     if a.empty:
-        return "Das Übungskonto hat noch keinen abgerechneten Tag."
+        return f"{s.name}: Das Übungskonto hat noch keinen abgerechneten Tag."
     r = a.iloc[-1]
     start = a["equity"].iloc[0] / (1 + a["ret"].iloc[0])
     return "\n".join([
-        f"Übungskonto am {pd.Timestamp(r['day']):%d.%m.%Y}: {euro(r['equity'])} ({percent(r['ret'])} heute)",
+        f"{s.name} am {pd.Timestamp(r['day']):%d.%m.%Y}: {euro(r['equity'])} ({percent(r['ret'])} heute)",
         f"Seit Start {percent(r['equity'] / start - 1)}, S&P 500 {percent(r['benchmark'] - 1)}",
         f"Heute: Käufe {euro(r['pnl_long'], True)}, Leerverkäufe {euro(r['pnl_short'], True)}, "
         f"Index {euro(r['pnl_core'], True)}, Kosten {euro(-(r['cost'] + r['financing']), True)}"])

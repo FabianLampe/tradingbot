@@ -15,6 +15,7 @@ import pandas as pd
 import requests
 
 from src.data import fundamentals, names, news_archive, news_live, prices, refresh, sec_events, universe, us_universe
+from src.portfolio import strategies
 from src.runtime import paper
 from src.storage import db
 
@@ -85,14 +86,15 @@ def _hand_over(old: str, new: str, day: pd.Timestamp, d: pd.DataFrame) -> pd.Dat
 
 
 def rename(moves: dict[str, str]) -> None:
-    """Call companies by another name in every file, the paper account included.
+    """Call companies by another name in every file, the paper accounts included.
 
     A new name may be in use already only if it stands for the same company; then the two become one.
     The register comes last: after an interruption the next run finds the same moves and finishes them.
     """
     if not moves:
         return
-    paper.rename(moves)
+    for s in strategies.ALL:
+        paper.rename(moves, s.account)
     for path, key in (TABLES | LISTS).items():
         if not path.exists():
             continue
@@ -265,11 +267,12 @@ def update(log=print) -> None:
 
 
 def follow_account(before: pd.DataFrame, log=print) -> None:
-    """After a rebuild: a company in the paper account may be called differently now. `before` = the old register."""
+    """After a rebuild: a company in a paper account may be called differently now. `before` = the old register."""
     now = us_universe.registry()
     ids = now.reset_index().drop_duplicates("cik").set_index("cik")["symbol"]
-    moves = {s: ids[before.at[s, "cik"]] for s in paper.symbols()
+    moves = {s: ids[before.at[s, "cik"]] for s in sorted({x for own in strategies.ALL for x in paper.symbols(own.account)})
              if s in before.index and (s not in now.index or now.at[s, "cik"] != before.at[s, "cik"]) and before.at[s, "cik"] in ids.index}
-    paper.rename(moves)
+    for own in strategies.ALL:
+        paper.rename(moves, own.account)
     if moves:
-        log("  Im Übungskonto umbenannt: " + ", ".join(f"{a} → {b}" for a, b in moves.items()))
+        log("  In den Übungskonten umbenannt: " + ", ".join(f"{a} → {b}" for a, b in moves.items()))

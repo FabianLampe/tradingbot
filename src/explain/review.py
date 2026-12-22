@@ -13,9 +13,9 @@ from src.data import names
 from src.explain import reasons
 from src.features import panel
 from src.model.ranking import Ranking
-from src.portfolio.builder import Rules
+from src.portfolio import builder, simulator
+from src.portfolio.builder import HORIZON, Rules
 
-HORIZON = 40                     # trading days the forecast looks ahead
 GROUPS = 10
 
 
@@ -50,8 +50,9 @@ def _friends(x, t: int, j: int) -> list[str]:
     return [str(x.m.ids[x.graph.idx[b, j, q]]) for q in np.argsort(-w)[:3] if w[q] > 0]
 
 
-def why_closed(long: bool, was: pd.Series, now: pd.Series, fact: pd.Series, friends: list[str], rules: Rules) -> str:
-    """`was` and `now`: rank and points on the day of the purchase and of the sale."""
+def why_closed(long: bool, was: pd.Series, now: pd.Series, fact: pd.Series, friends: list[str], rules: Rules,
+               stake: float = np.nan) -> str:
+    """`was` and `now`: rank and points on the day of the purchase and of the sale. `stake`: see _still_good."""
     if not fact["quoted"]:
         return "wird nicht mehr gehandelt, meist nach einer Übernahme"
     if not np.isfinite(now["rank"]):
@@ -60,6 +61,8 @@ def why_closed(long: bool, was: pd.Series, now: pd.Series, fact: pd.Series, frie
         return "wird zu wenig gehandelt"
     if not long and fact["vol"] > rules.short_max_vol:
         return "schwankt zu stark für einen Leerverkauf"
+    if np.isfinite(stake):
+        return f"{reasons.bet_ended(stake)} (Rang {now['rank']:.0f})"
     change = (now - was).drop(["rank", "of"]).sort_values(ascending=long)
     text = []
     for g in [g for g, v in change.items() if (v < -0.15 if long else v > 0.15)][:2]:
@@ -68,6 +71,17 @@ def why_closed(long: bool, was: pd.Series, now: pd.Series, fact: pd.Series, frie
                     f"{g} {'schwächer als beim Kauf' if long else 'besser als beim Leerverkauf'}")
     move = f"Rang von {was['rank']:.0f} auf {now['rank']:.0f} {'gefallen' if long else 'gestiegen'}"
     return f"{move}: {'; '.join(text)}" if text else move
+
+
+def _still_good(x, score: np.ndarray, t: np.ndarray, j: np.ndarray, vol: np.ndarray, rules: Rules) -> np.ndarray:
+    """With few big bets a share can be sold although it still ranks well: the stake it would deserve on
+    that day. NaN if its rank is the reason, as always in a broad portfolio."""
+    if not rules.bet:
+        return np.full(len(t), np.nan)
+    liquid = x.ok & (x.m.adv >= rules.min_adv) & np.isfinite(score)
+    better = np.array([(score[d, liquid[d]] > score[d, k]).sum() for d, k in zip(t, j)])
+    gain, risk = builder.outlook(score[t, j], x.ivol[t, j], vol[t])
+    return np.where(liquid[t, j] & (better < rules.names * rules.leave), rules.bet * gain / risk, np.nan)
 
 
 def _book(m, weights: np.ndarray, equity: np.ndarray, start: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -88,6 +102,10 @@ def trades(x, r: Ranking, score: np.ndarray, weights: np.ndarray, equity: np.nda
     done = b < n
     t0, t1 = start + a, start + b
     long = weights[a, j] > 0
+    vol = simulator.market_volatility(m.bench) * np.sqrt(252)
+    promised, risk = builder.outlook(score[t0, j], x.ivol[t0, j], vol[t0])
+    size = [f"{reasons.bet(weights[p, k], g, v)}; " if rules.bet else "" for p, k, g, v in zip(a, j, promised, risk)]
+    still = _still_good(x, score, t1, j, vol, rules)
     was, now = standing(r, score, x.ok, t0, j), standing(r, score, x.ok, t1, j)
     f0, f1 = reasons.facts(x, t0, j), reasons.facts(x, t1, j)
     f1["quoted"] = np.isfinite(m.ao[t1, j])
@@ -103,13 +121,14 @@ def trades(x, r: Ranking, score: np.ndarray, weights: np.ndarray, equity: np.nda
         "sector": np.array(m.sector_names)[m.sector[j]], "long": long,
         "opened": m.days[t0], "closed": pd.Series(m.days[t1]).where(done), "days": b - a,
         "rank": was["rank"], "of": was["of"], "forecast": r.alpha(x.ivol, HORIZON)[t0, j],
-        "weight": np.abs(weights[a, j]), "move": move, "gain": gain[b, j] - gain[a, j],
+        "weight": np.abs(weights[a, j]), "most": [float(np.abs(weights[p:q, k]).max()) for p, q, k in zip(a, b, j)],
+        "move": move, "gain": gain[b, j] - gain[a, j],
         "index": index, "right": np.where(long, move > index, move < index),
         # how often a share picked at random would have been right on the same side in the same days
         "guess": [np.mean(o > i if up else o < i) for o, i, up in zip(other, index, long)],
         "main": np.array(list(r.parts))[(points.to_numpy() * sign[:, None]).argmax(1)],
-        "why": [reasons.explain(points.iloc[k], f0.iloc[k], _friends(x, t0[k], j[k]), long[k]) for k in range(len(j))],
-        "why_closed": [why_closed(long[k], was.iloc[k], now.iloc[k], f1.iloc[k], _friends(x, t1[k], j[k]), rules)
+        "why": [size[k] + reasons.explain(points.iloc[k], f0.iloc[k], _friends(x, t0[k], j[k]), long[k]) for k in range(len(j))],
+        "why_closed": [why_closed(long[k], was.iloc[k], now.iloc[k], f1.iloc[k], _friends(x, t1[k], j[k]), rules, still[k])
                        if done[k] else "" for k in range(len(j))]})
     return pd.concat([d, points.add_prefix("g:").astype(np.float32)], axis=1).sort_values(["opened", "rank"]).reset_index(drop=True)
 

@@ -19,6 +19,7 @@ import pandas as pd
 import requests
 
 import config  # noqa: F401  (loads .env)
+from src.portfolio import strategies
 from src.runtime import paper
 
 HOST = os.getenv("OLLAMA_HOST") or "http://localhost:11434"
@@ -74,13 +75,14 @@ def judge(name: str, symbol: str, industry: str, news: pd.DataFrame, move_5: flo
         return None
 
 
-def review(ranking: pd.DataFrame, news: pd.DataFrame, day: str, extra: int = 10, path=paper.DB, log=print) -> int:
-    """Comment on every share the bot holds or wants, plus the next candidates on both sides."""
+def review(ranking: pd.DataFrame, news: pd.DataFrame, day: str, extra: int = 10, log=print) -> int:
+    """Comment on every share an account holds or wants, plus the next candidates on both sides."""
     if not available():
         log(f"  Sprachmodell {MODEL} nicht erreichbar, keine Kommentare")
         return 0
     n = len(ranking)
-    pick = ranking[(ranking["weight"] != 0) | (ranking["rank"] <= extra) | (ranking["rank"] > n - extra)]
+    held = (ranking[[s.share for s in strategies.ALL]] != 0).any(axis=1)
+    pick = ranking[held | (ranking["rank"] <= extra) | (ranking["rank"] > n - extra)]
     t0, rows = time.time(), []
     for c in pick.itertuples():
         own = news[news["symbol"] == c.symbol].drop_duplicates("title").head(MAX_HEADLINES)
@@ -90,7 +92,7 @@ def review(ranking: pd.DataFrame, news: pd.DataFrame, day: str, extra: int = 10,
         if a:
             rows.append((day, c.symbol, a["note"], "news", f"{a['begruendung']}\n{a['risiko']}", MODEL))
     unload()
-    with paper.connect(path) as con:
+    with paper.connect(strategies.BOT.account) as con:
         con.executemany("INSERT OR REPLACE INTO opinions (day, symbol, score, kind, text, model) VALUES (?,?,?,?,?,?)", rows)
     log(f"  Sprachmodell: {len(rows)} Aktien kommentiert in {time.time() - t0:.0f} s")
     return len(rows)

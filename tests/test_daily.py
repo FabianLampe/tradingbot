@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from src.data import calendar
-from src.portfolio import settings
+from src.portfolio import settings, strategies
 from src.portfolio.builder import Costs, Rules
 from src.runtime import daily, paper
 
@@ -24,8 +24,8 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(daily, "_rate", lambda day: 0.0)
     monkeypatch.setattr(calendar, "last_session", lambda now=None: DAYS[-1])
     free = Costs(fin_long=0, fin_short=0, etf_fee=0, lev_fee_2x=0, lev_fee_3x=0, index_bps=0, spread_mult=0)
-    monkeypatch.setattr(settings, "load", lambda: settings.Settings(Rules(), free, None, 1000.0))
-    return files, tmp_path / "p.sqlite"
+    monkeypatch.setattr(settings, "load", lambda path: settings.Settings(Rules(), free, None, 1000.0))
+    return files, strategies.BOT.account
 
 
 def order(symbol, value, ref_day="2026-03-02"):
@@ -36,19 +36,19 @@ def test_missed_days_are_booked_one_after_the_other(world):
     files, db = world
     files["A"] = frame([100, 102, 104, 106, 108], [100, 103, 105, 107, 110])
     paper.place_orders("2026-03-03", [order("A", 200.0)], "vorher", db)
-    assert daily.settle(lambda m: None, db) == 4
+    assert daily.settle(strategies.BOT, lambda m: None) == 4
     log = paper.table("account", db)
     assert log["day"].tolist() == [str(d.date()) for d in DAYS[1:]]
     # two shares fixed at 100, bought at 102, worth 110 at the end
     assert log["equity"].iloc[-1] == pytest.approx(1000 + 2 * (110 - 102))
-    assert daily.settle(lambda m: None, db) == 0                     # nothing is booked twice
+    assert daily.settle(strategies.BOT, lambda m: None) == 0                     # nothing is booked twice
 
 
 def test_a_halted_share_keeps_its_value_and_catches_up_later(world):
     files, db = world
     files["H"] = frame([100, 100, np.nan, np.nan, 80], [100, 100, np.nan, np.nan, 90])
     paper.place_orders("2026-03-03", [order("H", -300.0)], "vorher", db)
-    daily.settle(lambda m: None, db)
+    daily.settle(strategies.BOT, lambda m: None)
     log = paper.table("account", db)
     assert log["equity"].tolist() == pytest.approx([1000, 1000, 1000, 1030])       # 3 shares short, 100 -> 90
     assert paper.load_state(db).marks["H"] == "2026-03-06"
@@ -59,11 +59,11 @@ def test_a_split_between_two_bookings_changes_nothing(world, monkeypatch):
     files["S"] = frame([100, 100, 100], [100, 100, 104], DAYS[:3])
     paper.place_orders("2026-03-03", [order("S", 400.0)], "vorher", db)
     monkeypatch.setattr(calendar, "last_session", lambda now=None: DAYS[2])
-    daily.settle(lambda m: None, db)
+    daily.settle(strategies.BOT, lambda m: None)
     assert paper.load_state(db).equity == pytest.approx(1016)
     files["S"] = frame([10, 10, 10, 10.4, 10.4], [10, 10, 10.4, 10.4, 10.4])       # 10:1, whole history restated
     monkeypatch.setattr(calendar, "last_session", lambda now=None: DAYS[-1])
-    daily.settle(lambda m: None, db)
+    daily.settle(strategies.BOT, lambda m: None)
     assert paper.load_state(db).equity == pytest.approx(1016)
 
 
@@ -71,7 +71,7 @@ def test_plan_made_a_day_earlier_keeps_its_number_of_shares(world):
     files, db = world
     files["A"] = frame([100, 110, 120, 120, 120], [100, 110, 120, 120, 120])
     paper.place_orders("2026-03-04", [order("A", 100.0, "2026-03-02")], "vorher", db)      # one share at 100
-    daily.settle(lambda m: None, db)
+    daily.settle(strategies.BOT, lambda m: None)
     assert paper.load_state(db).positions["A"] == pytest.approx(120)
 
 
@@ -82,7 +82,7 @@ def test_a_vanished_company_is_paid_out(world, monkeypatch):
     files["G"] = frame([50, 50], [50, 50], many[:2])
     monkeypatch.setattr(calendar, "last_session", lambda now=None: many[-1])
     paper.place_orders("2026-03-03", [order("G", 100.0)], "vorher", db)
-    daily.settle(lambda m: None, db)
+    daily.settle(strategies.BOT, lambda m: None)
     s = paper.load_state(db)
     assert "G" not in s.positions and s.equity == pytest.approx(1000)
     assert paper.table("trades", db)["closed"].notna().all()
@@ -94,8 +94,8 @@ def test_orders_in_the_market_are_never_replaced(world):
     paper.place_orders("2026-03-03", [order("A", 100.0)], "morgens", db)                # same auction: allowed
     assert paper.open_orders(db)["value"].tolist() == [100.0]
     before, after = pd.Timestamp("2026-03-03 09:20", tz=calendar.NY), pd.Timestamp("2026-03-03 11:00", tz=calendar.NY)
-    assert daily.in_market(db, before) is None
-    assert daily.in_market(db, after) == pd.Timestamp("2026-03-03")
+    assert daily.in_market(strategies.BOT, before) is None
+    assert daily.in_market(strategies.BOT, after) == pd.Timestamp("2026-03-03")
     with pytest.raises(RuntimeError, match="nicht abgerechnet"):
         paper.place_orders("2026-03-04", [order("A", 50.0)], "mittags", db)
     assert paper.open_orders(db)["trade_day"].tolist() == ["2026-03-03"]
@@ -107,3 +107,47 @@ def test_orders_in_the_market_are_never_replaced(world):
     (-10, -5, "Leerverkauf verkleinern"), (10, -5, "Drehen auf Leerverkauf")])
 def test_order_names(now, want, text):
     assert daily._action(now, want) == text
+
+
+@pytest.fixture
+def two(world, monkeypatch, tmp_path):
+    """Both accounts with one share each, a ranking that is always ready and plans that are only noted down."""
+    files, _ = world
+    files["A"] = frame([100, 100, 100, 100, 110], [100, 100, 100, 100, 110])
+    monkeypatch.setattr(daily, "LIVE", tmp_path)
+    monkeypatch.setattr(daily.refresh, "update_all", lambda held, everything, log: [])
+    decided = []
+    monkeypatch.setattr(daily, "decide", lambda which, log, warnings: (decided.extend(s.name for s in which) or [(s, {}) for s in which], []))
+    for s, value in zip(strategies.ALL, (100.0, 1000.0)):
+        paper.place_orders("2026-03-03", [order("A", value)], "vorher", s.account)
+    return decided
+
+
+def test_every_strategy_trades_its_own_account(two):
+    plans = daily.run(lambda m: None)
+    assert [s.name for s, _ in plans] == two == ["Bot", "Volles Risiko"]
+    assert [paper.load_state(s.account).equity for s in strategies.ALL] == pytest.approx([1010, 1100])      # 10 % on 100 € and on all
+    assert daily.held() == ("A",)
+
+
+def test_trouble_in_one_account_does_not_stop_the_other(two, monkeypatch):
+    settle, told = daily.settle, []
+
+    def broken(s, log):
+        if s.name == "Bot":
+            raise ValueError("kaputt")
+        return settle(s, log)
+
+    monkeypatch.setattr(daily, "settle", broken)
+    with pytest.raises(ValueError, match="kaputt"):                                    # reported, but only at the end
+        daily.run(told.append)
+    assert two == ["Volles Risiko"] and any("Bot: ValueError: kaputt" in m for m in told)
+    assert paper.load_state(strategies.RISK.account).day == "2026-03-06" and paper.load_state(strategies.BOT.account).day is None
+
+
+def test_a_strategy_whose_orders_are_in_the_market_waits(two, monkeypatch):
+    monkeypatch.setattr(calendar, "last_session", lambda now=None: DAYS[0])             # nothing can be settled yet
+    monkeypatch.setattr(calendar, "next_open", lambda now=None: DAYS[2])
+    paper.place_orders("2026-03-03", [], "vorher", strategies.RISK.account)             # the second one has no orders
+    assert [s.name for s, _ in daily.run(lambda m: None)] == ["Volles Risiko"]
+    assert len(paper.open_orders(strategies.BOT.account)) == 1

@@ -6,12 +6,14 @@
             account and prepare a provisional plan in case the morning run fails
 
 Orders are always written down before the auction they are filled in. That is what
-makes the paper account an honest test.
+makes the paper accounts an honest test. All strategies use the same ranking, but each
+one trades its own account, and trouble in one of them never stops the others.
 """
 from __future__ import annotations
 
 import gc
 import json
+from collections.abc import Callable, Sequence
 from functools import lru_cache
 
 import numpy as np
@@ -25,8 +27,9 @@ from src.features import model_input, news_features, panel
 from src.features.text_encoder import EncodedStore
 from src.german import euro, percent
 from src.model import ranking, table
-from src.portfolio import settings, simulator
+from src.portfolio import builder, settings, simulator, strategies
 from src.portfolio.backtest import score_of
+from src.portfolio.strategies import Strategy
 from src.runtime import paper
 from src.runtime.paper import CORE, LEVERED
 from src.storage import db
@@ -77,12 +80,12 @@ def _rate(day: pd.Timestamp) -> float:
 
 # --------------------------------------------------------------- evening ----
 
-def settle(log=print, path=paper.DB) -> int:
+def settle(s: Strategy, log=print) -> int:
     """Book every finished trading day since the last booking. Returns the number of days."""
     _history.cache_clear()
-    s = settings.load()
-    state = paper.load_state(path, s.start_capital)
-    orders = paper.open_orders(path)
+    c = settings.load(s.config)
+    state = paper.load_state(s.account, c.start_capital)
+    orders = paper.open_orders(s.account)
     if state.day is None and orders.empty:
         return 0
     first = pd.Timestamp(orders["trade_day"].min()) if state.day is None else calendar.next_trading_day(state.day)
@@ -107,10 +110,10 @@ def settle(log=print, path=paper.DB) -> int:
                  if not np.isfinite(q.close) and pd.Timestamp(state.marks.get(x, name)) < limit}
         nights = (day - pd.Timestamp(state.day)).days if state.day else 0
         state, row, fills = paper.settle_day(state, name, todo, quotes, index, _rate(day), nights,
-                                             s.costs, s.rules, stale)
-        paper.book(state, row, fills, path)
+                                             c.costs, c.rules, stale)
+        paper.book(state, row, fills, s.account)
         n += 1
-        log(f"  {day:%d.%m.%Y}: Konto {euro(state.equity)}  ({percent(row['ret'], digits=2)} an dem Tag, "
+        log(f"  {s.name} am {day:%d.%m.%Y}: Konto {euro(state.equity)}  ({percent(row['ret'], digits=2)} an dem Tag, "
             f"{len(fills)} Orders, Kosten {euro(row['cost'] + row['financing'])})")
     return n
 
@@ -130,7 +133,7 @@ def _action(now: float, want: float) -> str:
     return "Leerverkauf aufstocken" if bigger else "Leerverkauf verkleinern"
 
 
-def _snapshot(x, r: ranking.Ranking, t: int, weights: np.ndarray) -> tuple[pd.DataFrame, pd.DataFrame]:
+def _snapshot(x, r: ranking.Ranking, t: int) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Ranking of all tradable companies with reasons, and their strongest links."""
     m = x.m
     k = np.flatnonzero(x.ok[t] & np.isfinite(r.slow[t]))
@@ -146,9 +149,11 @@ def _snapshot(x, r: ranking.Ranking, t: int, weights: np.ndarray) -> tuple[pd.Da
                           for j in k for q in near[j]], columns=["symbol", "neighbour", "weight", "day_21"])
     d = pd.DataFrame({"symbol": ids[k], "name": [called.get(s, s) for s in ids[k]],
                       "sector": np.array(m.sector_names)[m.sector[k]], "industry": np.array(m.industry_names)[m.industry[k]],
-                      "score": score[k], "slow": r.slow[t, k], "fast": r.fast[t, k], "weight": weights[k],
-                      "sp500": m.sp500[t, k]})
+                      "score": score[k], "slow": r.slow[t, k], "fast": r.fast[t, k], "sp500": m.sp500[t, k]})
     d["rank"] = d["score"].rank(ascending=False).astype(int)
+    vol = simulator.market_volatility(m.bench)[t] * np.sqrt(252)
+    gain, risk = builder.outlook(score[k], x.ivol[t, k], vol)
+    d["gain"], d["swing"] = gain, np.sqrt(risk)              # expected gain and usual swing over the next HORIZON days
     pts = pd.DataFrame({g: v[k] for g, v in points.items()}, index=ids[k])
     f = fact.loc[ids[k]]
     friends = {ids[j]: [str(ids[idx[j, q]]) for q in near[j][:3]] for j in k}
@@ -167,84 +172,127 @@ def _recent_news(x, t: int, days: int = 10) -> pd.DataFrame:
             .sort_values("known_at", ascending=False).reset_index(drop=True))
 
 
-def in_market(path=paper.DB, now=None) -> pd.Timestamp | None:
+def in_market(s: Strategy, now=None) -> pd.Timestamp | None:
     """Trading day of orders that are being executed right now and cannot be settled yet."""
-    o = paper.open_orders(path)
+    o = paper.open_orders(s.account)
     day = pd.Timestamp(o["trade_day"].min()) if len(o) else None
     return day if day is not None and day < calendar.next_open(now) else None
 
 
-def decide(log=print, path=paper.DB, warnings: list[str] | None = None) -> dict:
-    """Rank all companies and write down the orders for the next opening auction."""
-    s = settings.load()
-    x = model_input.build()
-    m, t = x.m, len(x.m.days) - 1
-    r = ranking.rank_companies(table.make_table(x), x.y, x.ok, m.days)
-    state = paper.load_state(path, s.start_capital)
+def _each(which: Sequence[Strategy], job: Callable, log) -> tuple[list, list[Exception]]:
+    """Do something for every strategy: (results, errors). An error in one of them must not stop the others."""
+    done, failed = [], []
+    for s in which:
+        try:
+            done.append(job(s))
+        except Exception as e:  # noqa: BLE001
+            log(f"  ! {s.name}: {type(e).__name__}: {e}")
+            failed.append(e)
+    return done, failed
+
+
+def _why(rules: builder.Rules, x, score: np.ndarray, t: int, ranked: pd.DataFrame, vol: float) -> Callable:
+    """The reason for an order in one share: function of the symbol, the part of the account now and the wanted one."""
+    c = ranked.set_index("symbol")
+    col = {i: j for j, i in enumerate(x.m.ids)}
+    liquid = x.ok[t] & (x.m.adv[t] >= rules.min_adv)
+    gain, risk = builder.outlook(score[t], x.ivol[t], vol)
+
+    def why(sym: str, now: float, want: float) -> str:
+        if sym not in c.index:
+            return "wird nicht mehr gehandelt oder gehört nicht mehr zur Auswahl"
+        r, j = c.loc[sym], col[sym]
+        place = f"Rang {r['rank']} von {len(ranked)}"
+        if want:
+            text = f"{place}: {r['pro'] if want > 0 else r['contra']}"
+            return f"{reasons.bet(want, gain[j], risk[j])}. {text}" if rules.bet and want > 0 else text
+        if now < 0:
+            return f"gehört nicht mehr zu den schlechtesten ({place})"
+        if rules.bet and liquid[j] and (score[t, liquid] > score[t, j]).sum() < rules.names * rules.leave:
+            return f"{reasons.bet_ended(rules.bet * gain[j] / risk[j])} ({place})"
+        return f"Rang auf {r['rank']} von {len(ranked)} gefallen"
+
+    return why
+
+
+def _orders(s: Strategy, x, r: ranking.Ranking, t: int, ranked: pd.DataFrame, trade_day: pd.Timestamp, log) -> dict:
+    """Plan of one strategy: writes down its orders and returns what the dashboard shows about it."""
+    c, m, score = settings.load(s.config), x.m, score_of(r)
+    state = paper.load_state(s.account, c.start_capital)
     known = m.days[t - 1]                                     # last close the decision is based on
     if state.positions and pd.Timestamp(state.day) < known:
         raise RuntimeError(f"Konto ist erst bis {state.day} abgerechnet, Kurse gehen bis {known.date()}")
-    trade_day = calendar.next_open()
     col = {i: j for j, i in enumerate(m.ids)}
     hold = np.zeros(len(m.ids))
     for sym, v in state.positions.items():
         if sym in col:
             hold[col[sym]] = v / state.equity
     index_hold = (state.positions.get(CORE, 0.0) / state.equity,
-                  state.positions.get(LEVERED, 0.0) / state.equity * s.rules.lever)
-    planner = simulator.Planner(m, score_of(r), x.ok, x.ivol, s.rules, s.weekday)
+                  state.positions.get(LEVERED, 0.0) / state.equity * c.rules.lever)
+    planner = simulator.Planner(m, score, x.ok, x.ivol, c.rules, c.weekday)
     p = planner(t, hold, index_hold)
     if p.status != "ok":
         raise RuntimeError("zu wenige handelbare Aktien, es fehlen Daten")
-    ranked, links = _snapshot(x, r, t, p.weights)
-    trading = bool(planner.trade[t]) or not state.positions
     info = {k: float(v) for k, v in p.info.items()}
-    called = ranked.set_index("symbol")
     want = {m.ids[j]: float(p.weights[j]) * state.equity for j in np.flatnonzero(p.weights)}
-    want[CORE], want[LEVERED] = p.index[0] * state.equity, p.index[1] / s.rules.lever * state.equity
-    fx = _eur_usd()
-    orders = []
+    want[CORE], want[LEVERED] = p.index[0] * state.equity, p.index[1] / c.rules.lever * state.equity
+    why = _why(c.rules, x, score, t, ranked, info["index_vol"])
+    fx, orders = _eur_usd(), []
+    trading = bool(planner.trade[t]) or not state.positions
     for sym in sorted(set(want) | set(state.positions)) if trading else []:
         now, new = state.positions.get(sym, 0.0), want.get(sym, 0.0)
         if abs(new - now) < SMALLEST and abs(new) > 0 or new == now:
             continue
         if sym in LABEL:
             price = _px("SPY") if sym == CORE else None
-            why = f"bringt das Marktrisiko des Kontos auf das {info['beta']:.2f}-Fache des S&P 500".replace(".", ",")
+            text = f"bringt das Marktrisiko des Kontos auf das {info['beta']:.2f}-Fache des S&P 500".replace(".", ",")
         else:
-            price = _px(sym)
-            c = called.loc[sym] if sym in called.index else None
-            if c is None:
-                why = "wird nicht mehr gehandelt oder gehört nicht mehr zur Auswahl"
-            elif new == 0:
-                why = f"Rang auf {c['rank']} von {len(ranked)} gefallen" if now > 0 else \
-                    f"gehört nicht mehr zu den schlechtesten (Rang {c['rank']} von {len(ranked)})"
-            else:
-                why = f"Rang {c['rank']} von {len(ranked)}: " + (c["pro"] if new > 0 else c["contra"])
+            price, text = _px(sym), why(sym, now, new / state.equity)
         orders.append({"symbol": sym, "action": _action(now, new), "value": new - now, "ref_day": str(known.date()),
-                       "ref_price": price, "shares": abs(new - now) * fx / price if price else None, "reason": why})
-    stamp = pd.Timestamp.now(tz="Europe/Berlin")
-    paper.place_orders(str(trade_day.date()), orders, stamp.isoformat(timespec="seconds"), path)
+                       "ref_price": price, "shares": abs(new - now) * fx / price if price else None, "reason": text})
+    stamp = pd.Timestamp.now(tz="Europe/Berlin").isoformat(timespec="seconds")
+    paper.place_orders(str(trade_day.date()), orders, stamp, s.account)
+    provisional = bool(trade_day != m.days[t] or _before_decision(trade_day))
+    log(f"  {s.name}: {len(orders)} Orders für die Eröffnung am {trade_day:%d.%m.%Y}" + (" (vorläufig)" if provisional else ""))
+    return {"decided_at": stamp, "trade_day": str(trade_day.date()), "prices_until": str(known.date()), "provisional": provisional,
+            "companies": int(len(ranked)), "headlines": int((x.news["t"] == t).sum()), "orders": len(orders),
+            "equity": state.equity, "eur_usd": fx, "market": info}
 
+
+def decide(which: Sequence[Strategy], log=print, warnings: list[str] | None = None) -> tuple[list[tuple[Strategy, dict]], list[Exception]]:
+    """Rank all companies once, then write down the orders of every strategy in `which` for the next opening auction."""
+    x = model_input.build()
+    t = len(x.m.days) - 1
+    r = ranking.rank_companies(table.make_table(x), x.y, x.ok, x.m.days)
+    ranked, links = _snapshot(x, r, t)
+    trade_day = calendar.next_open()
     LIVE.mkdir(parents=True, exist_ok=True)
     (LIVE / "history").mkdir(exist_ok=True)
+
+    def job(s: Strategy) -> tuple[Strategy, dict]:
+        plan = _orders(s, x, r, t, ranked, trade_day, log) | {"warnings": warnings or []}
+        (LIVE / s.plan).write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")
+        return s, plan
+
+    plans, failed = _each(which, job, log)
+    for s in strategies.ALL:
+        ranked[s.share] = ranked["symbol"].map(paper.planned(s.account)).fillna(0.0)
     ranked.to_parquet(LIVE / "ranking.parquet", index=False)
     links.to_parquet(LIVE / "links.parquet", index=False)
     _recent_news(x, t).to_parquet(LIVE / "news.parquet", index=False)
-    ranked[["symbol", "score", "slow", "fast", "weight"]].to_parquet(LIVE / "history" / f"{trade_day.date()}.parquet",
-                                                                     index=False)
+    ranked[["symbol", "score", "slow", "fast", *(s.share for s in strategies.ALL)]].to_parquet(
+        LIVE / "history" / f"{trade_day.date()}.parquet", index=False)
     r.weights.to_parquet(LIVE / "trust.parquet", index=False)
-    now = {"decided_at": stamp.isoformat(timespec="seconds"), "trade_day": str(trade_day.date()),
-           "prices_until": str(known.date()), "provisional": bool(trade_day != m.days[t] or _before_decision(trade_day)),
-           "companies": int(len(ranked)), "headlines": int((x.news["t"] == t).sum()), "orders": len(orders),
-           "equity": state.equity, "eur_usd": fx, "market": info, "warnings": warnings or []}
-    (LIVE / "today.json").write_text(json.dumps(now, ensure_ascii=False, indent=1), encoding="utf-8")
-    log(f"  {len(orders)} Orders für die Eröffnung am {trade_day:%d.%m.%Y}"
-        + (" (vorläufig)" if now["provisional"] else ""))
-    del x, planner, r
+    del x, r
     gc.collect()
     machine.free_gpu()
-    return now
+    return plans, failed
+
+
+def last_plan(s: Strategy) -> dict | None:
+    """The latest decision of a strategy."""
+    f = LIVE / s.plan
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
 
 
 def _before_decision(trade_day: pd.Timestamp) -> bool:
@@ -264,18 +312,32 @@ def _eur_usd() -> float:
 
 # ------------------------------------------------------------------ jobs ----
 
-def run(log=print, update: bool = True, everything: bool = False) -> dict | None:
+def held() -> tuple[str, ...]:
+    """Shares in any of the accounts."""
+    return tuple(sorted({x for s in strategies.ALL for x in paper.load_state(s.account).positions}))
+
+
+def run(log=print, update: bool = True, everything: bool = False) -> list[tuple[Strategy, dict]]:
     """Refresh, settle what is finished, decide for the next opening. Safe to run at any time.
 
-    Returns None while today's orders are in the market: the next plan depends on their result.
+    Returns the new plans. A strategy whose orders are in the market gets none, because its next plan
+    depends on their result.
     """
-    held = tuple(paper.load_state().positions)
-    warnings = refresh.update_all(held, everything, log) if update else []
-    n = settle(log)
-    if not n:
-        log("  kein neuer Börsentag abzurechnen")
-    busy = in_market()
-    if busy is not None:
-        log(f"  die Orders vom {busy:%d.%m.%Y} laufen gerade; neuer Plan nach der Abrechnung (ab 22:20 Uhr)")
-        return None
-    return decide(log, warnings=warnings)
+    warnings = refresh.update_all(held(), everything, log) if update else []
+
+    def finish(s: Strategy) -> Strategy | None:
+        if not settle(s, log):
+            log(f"  {s.name}: kein neuer Börsentag abzurechnen")
+        busy = in_market(s)
+        if busy is None:
+            return s
+        log(f"  {s.name}: Die Orders vom {busy:%d.%m.%Y} laufen gerade; neuer Plan nach der Abrechnung (ab 22:20 Uhr)")
+
+    free, failed = _each(strategies.ALL, finish, log)
+    free, plans = [s for s in free if s], []
+    if free:
+        plans, more = decide(free, log, warnings)
+        failed += more
+    if failed:                                                # reported only now, so that everything else is done
+        raise failed[0]
+    return plans

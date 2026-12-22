@@ -14,12 +14,19 @@ Which shares belong to a book follows simple rules: best rank, calm shares weigh
 more, no sector dominates, a share leaves only after a clear drop in rank. An
 optimiser over single shares was tested and did worse: it treats trend and quality
 as common risks and hedges away exactly what earns the money.
+
+A second strategy (config/risiko.yaml) makes few big bets instead of a broad long
+book: the surer the bot is of a share, the more money it gets, up to all of it.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
 import numpy as np
+
+HORIZON = 40                        # trading days a single bet looks ahead
+PREMIUM = 0.08 / 252                # what the stock market usually earns beyond interest, per day
+SMALLEST_BET = 0.05                 # smaller stakes are not worth a position
 
 
 @dataclass
@@ -63,6 +70,9 @@ class Rules:
     sector_max: float = 0.30        # largest share of one sector in a book (by number)
     min_adv: float = 30e6           # traded value per day in USD
     short_max_vol: float = 0.045    # no shorts in shares with larger daily swings (squeezes)
+    # few big bets instead of a broad long book
+    bet: float = 0.0                # stake per share as a fraction of Kelly's formula, 0 = off
+    credit: float = 0.0             # this much may be borrowed to bring the core to its target
     # account
     margin_rate: float = 0.20       # ESMA: 20 % margin for share CFDs
     margin_buffer: float = 2.0      # cash kept per euro of margin
@@ -117,6 +127,36 @@ def inner_weights(book: np.ndarray, ivol: np.ndarray) -> np.ndarray:
     return w / w.sum()
 
 
+def outlook(score: np.ndarray, ivol: np.ndarray, index_vol: float) -> tuple[np.ndarray, np.ndarray]:
+    """(expected gain, variance) of every share over the horizon: what the ranking promises plus what the market usually earns."""
+    return score * ivol + HORIZON * PREMIUM, HORIZON * (ivol.astype(np.float64) ** 2 + index_vol ** 2 / 252)
+
+
+def bets(score: np.ndarray, allowed: np.ndarray, held: np.ndarray, ivol: np.ndarray, index_vol: float,
+         rules: Rules) -> tuple[np.ndarray, np.ndarray]:
+    """Few shares and the part of the money each one gets: (column numbers, stakes, together at most 1).
+
+    Kelly's formula says that the best stake is expected gain / variance. Forecasts are never as good as they
+    look, so only the fraction `rules.bet` of it is used. Shares that are held and still rank well are served
+    first, then the best new ones, until the money is spent. One very sure and calm share can get everything.
+    """
+    pool = np.flatnonzero(allowed & np.isfinite(score))
+    order = pool[np.argsort(-score[pool], kind="stable")]
+    keep = [j for j in order[:int(rules.names * rules.leave)] if held[j]]
+    known = set(keep)
+    gain, risk = outlook(score, ivol, index_vol)
+    book, stakes, left = [], [], 1.0
+    for j in keep + [j for j in order[:rules.names * 5] if j not in known]:
+        if len(book) >= rules.names or left < SMALLEST_BET:
+            break
+        stake = min(rules.bet * float(gain[j] / risk[j]), left)
+        if stake >= SMALLEST_BET:
+            book.append(j)
+            stakes.append(stake)
+            left -= stake
+    return np.array(book, int), np.array(stakes, np.float64)
+
+
 def book_risk(r_book: np.ndarray, r_index: np.ndarray) -> tuple[float, float]:
     """(beta, yearly risk beyond the market) from the last year; the last quarter counts half."""
     def one(b, i):
@@ -150,8 +190,13 @@ def plan(score: np.ndarray, ok: np.ndarray, hold: np.ndarray, index_hold: tuple[
     info = {"market": want, "index_vol": float(index_vol), "above_trend": float(above_trend)}
     books, risk = {}, {}
     for side, s, allowed in ((1, score, liquid), (-1, -score, liquid & (ivol <= rules.short_max_vol))):
-        b = pick(s, allowed, hold * side > 0, sector, rules)
-        w = inner_weights(b, ivol)
+        if side > 0 and rules.bet > 0:
+            b, w = bets(s, allowed, hold > 0, ivol, index_vol, rules)
+            stake = float(w.sum())
+            w = w / max(stake, 1e-9)
+        else:
+            b = pick(s, allowed, hold * side > 0, sector, rules)
+            w = inner_weights(b, ivol)
         books[side] = (b, w)
         risk[side] = book_risk(np.nan_to_num(past[:, b]) @ w, past_index)
     now = {1: float(hold[hold > 0].sum()), -1: float(-hold[hold < 0].sum())}
@@ -162,9 +207,12 @@ def plan(score: np.ndarray, ok: np.ndarray, hold: np.ndarray, index_hold: tuple[
     beta_l, beta_s = risk[1][0], risk[-1][0]
     k = 1.0 / rules.lever
     room = 1.0 - rules.reserve * size[-1] - k * (want + beta_s * size[-1])
-    size[1] = float(np.clip(room / max(1.0 - k * beta_l, 0.1), rules.long_min, rules.long_book))
-    size[1] = min(size[1], want / beta_l)
-    size[1] = _calm(size[1], now[1], rules.book_step)
+    if rules.bet > 0:                                        # the bets decide themselves how much money they need
+        size[1] = min(stake, want / beta_l)
+    else:
+        size[1] = float(np.clip(room / max(1.0 - k * beta_l, 0.1), rules.long_min, rules.long_book))
+        size[1] = min(size[1], want / beta_l)
+        size[1] = _calm(size[1], now[1], rules.book_step)
     size = {side: v if v >= 0.05 else 0.0 for side, v in size.items()}
     target = np.zeros(len(score))
     for side, (b, w) in books.items():
@@ -177,9 +225,10 @@ def plan(score: np.ndarray, ok: np.ndarray, hold: np.ndarray, index_hold: tuple[
     long, short = float(target[target > 0].sum()), float(-target[target < 0].sum())
     core = max(0.0, want - beta_l * long + beta_s * short)
     core = _calm(core, float(sum(index_hold)), rules.book_step)
-    cash = max(0.0, 1.0 - long - rules.reserve * short)
-    core = min(core, rules.lever * cash)
-    x2 = float(np.clip((core - cash) / (1 - k), 0.0, core))  # x1 + x2 = core, x1 + x2/lever <= cash
+    free = 1.0 - long - rules.reserve * short                # below zero when the shares have grown beyond the account
+    cash = max(0.0, free)
+    core = min(core, rules.lever * max(0.0, free + rules.credit * (1 - rules.reserve)))
+    x2 = float(np.clip((core - cash) / (1 - k), 0.0, core))  # x1 + x2 = core, x1 + x2/lever <= cash (+ credit)
     info |= {"long": long, "short": short, "core": core, "beta_long": beta_l, "beta_short": beta_s,
              "risk_long": risk[1][1], "risk_short": risk[-1][1], "beta": beta_l * long - beta_s * short + core}
     info["risk"] = float(np.sqrt((info["beta"] * index_vol) ** 2 + (long * risk[1][1]) ** 2

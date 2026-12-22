@@ -15,6 +15,7 @@ import config
 from src import machine
 from src.data import calendar, listings, refresh
 from src.explain import analyst
+from src.portfolio import strategies
 from src.runtime import daily, notify, paper
 
 LOG = config.JOURNAL_DIR / "bot.log"
@@ -76,14 +77,14 @@ def morning(update: bool = True, comments: bool = True) -> bool:
     """Orders for the next opening auction, with the news of the night."""
     def job() -> None:
         analyst.unload()                         # free the graphics card
-        d = daily.run(log, update)
-        if d is None:
+        plans = daily.run(log, update)
+        if not plans:
             return
-        notify.send(notify.orders_text(d))
+        notify.send("\n\n".join(notify.orders_text(s, plan) for s, plan in plans))
         if comments:
             r = pd.read_parquet(daily.LIVE / "ranking.parquet").rename(
                 columns={"f:day_5": "day_5", "f:day_21": "day_21"})
-            analyst.review(r, pd.read_parquet(daily.LIVE / "news.parquet"), d["trade_day"], log=log)
+            analyst.review(r, pd.read_parquet(daily.LIVE / "news.parquet"), plans[0][1]["trade_day"], log=log)
     return _guarded("Morgenlauf", job)
 
 
@@ -91,8 +92,8 @@ def evening(update: bool = True) -> bool:
     """Settle the day and prepare a provisional plan in case tomorrow's run fails."""
     def job() -> None:
         analyst.unload()
-        if daily.run(log, update) is not None:
-            notify.send(notify.account_text())
+        if daily.run(log, update):
+            notify.send("\n\n".join(notify.account_text(s) for s in strategies.ALL))
     return _guarded("Abendlauf", job)
 
 
@@ -103,7 +104,7 @@ def weekly() -> bool:
             listings.update(log)
         except Exception as e:  # noqa: BLE001  the prices are more important
             log(f"  ! Firmenregister nicht abgeglichen: {type(e).__name__}: {e}")
-        refresh.update_all(tuple(paper.load_state().positions), everything=True, log=log)
+        refresh.update_all(daily.held(), everything=True, log=log)
     return _guarded("Wochenlauf", job)
 
 
@@ -112,17 +113,19 @@ def catch_up(now: pd.Timestamp | None = None) -> str | None:
     now = pd.Timestamp.now(tz=calendar.NY) if now is None else now.tz_convert(calendar.NY)
     today = now.tz_localize(None).normalize()
     minutes = now.hour * 60 + now.minute
-    orders = paper.open_orders()
     is_open_day = len(calendar.trading_days(today, today)) == 1
+    plans = {s: daily.last_plan(s) for s in strategies.ALL}
     if is_open_day and 8 * 60 + 30 <= minutes < 9 * 60 + 15:
-        done = len(orders) and orders["trade_day"].iloc[0] == str(today.date()) \
-            and pd.Timestamp(orders["decided_at"].iloc[0]) >= now.normalize() + pd.Timedelta(hours=8, minutes=30)
+        since = now.normalize() + pd.Timedelta(hours=8, minutes=30)
+        done = all(p and p["trade_day"] == str(today.date()) and pd.Timestamp(p["decided_at"]) >= since for p in plans.values())
         return None if done else "morning"
-    state = paper.load_state()
     last = str(calendar.last_session(now).date())
-    behind = (state.day is not None and state.day < last) or \
-        (state.day is None and len(orders) and orders["trade_day"].min() <= last)
-    return "evening" if behind or not (daily.LIVE / "today.json").exists() else None
+
+    def behind(s: strategies.Strategy) -> bool:
+        day, orders = paper.load_state(s.account).day, paper.open_orders(s.account)
+        return day < last if day else len(orders) > 0 and orders["trade_day"].min() <= last
+
+    return "evening" if any(p is None or behind(s) for s, p in plans.items()) else None
 
 
 def main(job, description: str) -> None:

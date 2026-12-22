@@ -22,7 +22,7 @@ from apscheduler.schedulers.blocking import BlockingScheduler  # noqa: E402
 from apscheduler.triggers.cron import CronTrigger  # noqa: E402
 
 from src.data import calendar  # noqa: E402
-from src.runtime import jobs, paper  # noqa: E402
+from src.runtime import jobs  # noqa: E402
 
 NY = calendar.NY
 
@@ -44,7 +44,7 @@ def evening() -> None:
 
 def evening_again() -> None:
     """Second try if the first one failed, e.g. because prices came late."""
-    if trading_today() and paper.load_state().day != str(calendar.last_session().date()) and jobs.catch_up() == "evening":
+    if trading_today() and jobs.catch_up() == "evening":
         jobs.evening()
 
 

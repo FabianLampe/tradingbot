@@ -6,6 +6,8 @@ minus spread, slippage and overnight interest, exactly as in the simulator.
 
 Values are kept in account currency per position. Shares and ETFs are paid for
 with own cash; short positions are CFDs whose gains and losses are settled daily.
+
+Every strategy has its own account. That is why no function has a default for `path`.
 """
 from __future__ import annotations
 
@@ -18,10 +20,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-import config
 from src.portfolio.builder import Costs, Rules
 
-DB = config.JOURNAL_DIR / "paper.sqlite"
 CORE, LEVERED = "INDEX", "INDEX_HEBEL"          # S&P 500 ETF and leveraged ETF
 START_CASH = 1000.0
 STALE_DAYS = 5                                  # no quote for a week: paid out at the last price
@@ -68,7 +68,7 @@ class Quote:
 
 
 @contextmanager
-def connect(path: Path = DB):
+def connect(path: Path):
     con = sqlite3.connect(str(path))
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
@@ -79,7 +79,7 @@ def connect(path: Path = DB):
         con.close()
 
 
-def load_state(path: Path = DB, start_capital: float = START_CASH) -> State:
+def load_state(path: Path, start_capital: float = START_CASH) -> State:
     with connect(path) as c:
         r = c.execute("SELECT * FROM account ORDER BY day DESC LIMIT 1").fetchone()
     if r is None:
@@ -87,7 +87,7 @@ def load_state(path: Path = DB, start_capital: float = START_CASH) -> State:
     return State(r["day"], r["equity"], json.loads(r["positions_json"]), r["benchmark"], json.loads(r["marks_json"]))
 
 
-def place_orders(trade_day: str, orders: list[dict], decided_at: str, path: Path = DB) -> None:
+def place_orders(trade_day: str, orders: list[dict], decided_at: str, path: Path) -> None:
     """Replace the open orders by a new decision. Orders of an earlier day have
     already reached their auction; they must be settled and can never be replaced."""
     with connect(path) as c:
@@ -179,7 +179,7 @@ def settle_day(state: State, day: str, orders: list[dict], quotes: dict[str, Quo
     return State(day, equity, pos, bench, marks), row, fills
 
 
-def book(state: State, row: dict, fills: list[dict], path: Path = DB) -> None:
+def book(state: State, row: dict, fills: list[dict], path: Path) -> None:
     """Write the settled day, its fills and the running result of every position."""
     with connect(path) as c:
         c.execute("INSERT OR REPLACE INTO account VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -208,12 +208,21 @@ def book(state: State, row: dict, fills: list[dict], path: Path = DB) -> None:
                           (gain, abs(now), None if now else row["day"], t["id"]))
 
 
-def open_orders(path: Path = DB) -> pd.DataFrame:
+def open_orders(path: Path) -> pd.DataFrame:
     with connect(path) as c:
         return pd.read_sql_query("SELECT * FROM orders WHERE status = 'offen' ORDER BY ABS(value) DESC", c)
 
 
-def symbols(path: Path = DB) -> set[str]:
+def planned(path: Path) -> dict[str, float]:
+    """Part of the account in every position once the open orders are filled."""
+    s = load_state(path)
+    value = dict(s.positions)
+    for o in open_orders(path).itertuples():
+        value[o.symbol] = value.get(o.symbol, 0.0) + o.value
+    return {x: v / s.equity for x, v in value.items() if abs(v) >= 0.01}
+
+
+def symbols(path: Path) -> set[str]:
     """Shares the account holds or is about to trade."""
     return (set(load_state(path).positions) | set(open_orders(path)["symbol"])) - {CORE, LEVERED}
 
@@ -227,7 +236,7 @@ def in_order(moves: dict[str, str]) -> list[tuple[str, str]]:
     return out
 
 
-def rename(moves: dict[str, str], path: Path = DB) -> None:
+def rename(moves: dict[str, str], path: Path) -> None:
     """A company got a new ticker: positions, open orders and running trades go on under the new one."""
     if not moves:
         return
@@ -248,7 +257,7 @@ def rename(moves: dict[str, str], path: Path = DB) -> None:
             c.execute("UPDATE OR IGNORE opinions SET symbol = ? WHERE symbol = ?", (new, old))
 
 
-def table(name: str, path: Path = DB) -> pd.DataFrame:
+def table(name: str, path: Path) -> pd.DataFrame:
     if name not in ("account", "orders", "trades", "opinions"):
         raise ValueError(name)
     with connect(path) as c:

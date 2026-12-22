@@ -1,0 +1,24 @@
+# Einstellungen der zweiten Strategie „Volles Risiko“: wenige Aktien, bis zu alles in einer.
+# Festgelegt am 22.12.2026 an den Jahren 2015 bis 2025, BEVOR ihr letztes Jahr
+# (19.12.2025 bis 18.12.2026) zum ersten Mal gerechnet wurde.
+# Sie hat ein eigenes Übungskonto. Der normale Bot (bot.yaml) bleibt davon unberührt.
+
+# Marktrisiko: dieselbe Regel wie beim normalen Bot
+risk_level: 2.0
+etf_lever: 3
+
+# Einsatz je Aktie. Die Kelly-Formel (erwarteter Gewinn geteilt durch Risiko) sagt, wie viel Geld eine
+# Aktie verdient. Weil Prognosen nie so gut sind wie gedacht, setzt der Bot nur diesen Teil davon.
+#   0 = aus, breite Streuung    0.25 = ein Viertel    1.0 = alles, was die Formel hergibt
+# Die beste Aktie ist zuerst dran und darf das ganze Geld bekommen. Die nächste bekommt den Rest.
+bet_size: 0.25
+shares_per_side: 10        # höchstens so viele Aktien, meist sind es 1 bis 4
+keep_until_rank: 25        # eine Aktie bleibt, solange sie zu den besten 25 gehört
+max_credit: 0.60           # so viel Kredit darf der Index-Baustein zusätzlich brauchen (Anteil des Kontos)
+
+max_short: 0.0             # keine Leerverkäufe: einzeln und groß wären sie unbegrenzt riskant
+
+trade_weekday: null
+cfd_interest: 0.03
+cost_factor: 1.0
+start_capital: 1000

@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 from src.model.ranking import CLIP, FAST_REACH, SLOW_RATE, Ranking, speed
+from src.portfolio.builder import HORIZON, SMALLEST_BET
 
 WHAT = {
     "Trend": "läuft seit Monaten besser oder schlechter als der Markt",
@@ -101,6 +102,18 @@ def phrase(g: str, up: bool, v: pd.Series, friends: list[str]) -> str:
         ("Verwässerung", True): "gibt kaum neue Aktien aus", ("Verwässerung", False): "gibt viele neue Aktien aus oder ist jung an der Börse",
         ("Saison & Umsatz", True): "um diese Jahreszeit meist stark", ("Saison & Umsatz", False): "um diese Jahreszeit meist schwach",
     }[(g, up)]
+
+
+def bet(part: float, gain: float, risk: float) -> str:
+    """Why a big bet is as big as it is. `gain` and `risk` (a variance) as in builder.outlook."""
+    return (f"{min(part, 1.0) * 100:.0f} % des Kontos: erwartet {_pct(gain, 1)} in {HORIZON} Börsentagen, "
+            f"üblich sind Schwankungen von ±{np.sqrt(risk) * 100:.0f} %")
+
+
+def bet_ended(stake: float) -> str:
+    """Why a bet ends although the share still ranks well. `stake` = part of the account it would deserve today."""
+    return "erwarteter Gewinn ist für das Risiko zu klein geworden" if stake < SMALLEST_BET else \
+        "Geld wird für noch besser bewertete Aktien gebraucht"
 
 
 def explain(points: pd.Series, v: pd.Series, friends: list[str], long: bool, n: int = 3) -> str:

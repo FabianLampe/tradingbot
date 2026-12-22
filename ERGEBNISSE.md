@@ -9,6 +9,7 @@ Stand: 22. Dezember 2026. Alle Zahlen enthalten Handelskosten und Zinsen, aber k
 - **Ein Beweis, dass er den Index schlägt, ist das nicht.** Der Vorsprung ist so klein und schwankt so stark, dass man ihn von Glück nicht unterscheiden kann.
 - Was er wahrscheinlich kann: ähnlich viel verdienen wie der Index, mit etwas kleineren Einbrüchen in Krisen. Von 2015 bis 2025 verlor er im schlimmsten Fall 25 %, der Index 32 %.
 - **Der größte Teil des Gewinns stammt aus dem Index mit Hebel**, nicht aus der Auswahl einzelner Aktien.
+- **Große Einsätze machten es von 2015 bis 2025 nicht besser, nur riskanter.** Die zweite Strategie „Volles Risiko“ darf alles in eine einzige Aktie stecken: 14,6 % pro Jahr, im schlimmsten Fall −36 %. Ihr gutes letztes Jahr (+21,1 %) hing an drei Aktien.
 
 ## Wie getestet wurde
 
@@ -62,6 +63,33 @@ Von 2015 bis zum 18.12.2025 hat der Bot in der Rückrechnung 2.222-mal gekauft u
 - **Mit zusätzlich 100 € im Monat** wären 14.200 € eingezahlt worden und 38.932 € im Konto gewesen, mit dem S&P 500 35.350 €. Zwischendurch waren einmal 9.334 € Gewinn wieder weg.
 - **Eine höhere Prognose machte einen einzelnen Kauf nicht treffsicherer.** Von den 445 Käufen mit der höchsten Prognose schlugen 44 % den Index, von den übrigen 52 %. Bei zufällig gewählten Aktien wären es 47 % gewesen.
 
+## Zweite Strategie: Volles Risiko
+
+Statt 50 kleiner Positionen kauft sie wenige Aktien, die beste zuerst. Je höher der erwartete Gewinn und je ruhiger der Kurs, desto größer der Einsatz, bis zu 100 % des Kontos in einer Aktie. Meist hält sie zwei oder drei. Die Rangliste ist dieselbe wie beim Bot. Leerverkäufe gibt es nicht, der Index mit Hebel bleibt, auch auf Kredit.
+
+| | pro Jahr | größter Verlust | aus 1.000 € wurden |
+|---|---|---|---|
+| **Entwicklung 2015 bis 2025** | | | |
+| Volles Risiko | 14,6 % | −36,5 % | 4.446 € |
+| Bot | 15,3 % | −24,8 % | 4.735 € |
+| S&P 500 | 13,4 % | −32,0 % | 3.948 € |
+| immer alles in die beste Aktie | −4,9 % | −64,2 % | 579 € |
+| **Letztes Jahr, einmaliger Test** | | | |
+| Volles Risiko | +21,1 % | −21,9 % | 1.210 € |
+| S&P 500 | +9,3 % | −11,2 % | 1.093 € |
+
+Die Regeln standen vor dem Test des letzten Jahres fest, die erste Zahl gilt (Ausgabe in `data/results_schlusstest_risiko_2026-12-22/`). Ganz unberührt war das Jahr trotzdem nicht: Die Rangliste war dort schon mit dem Bot geprüft worden, neu war nur die Regel für die Einsätze.
+
+- **Das gute letzte Jahr ist kein Beweis.** Drei von 37 Käufen (Marathon Petroleum, Johnson & Johnson, Travelers) brachten zusammen 31 % des Kontos, alle anderen zusammen −5 %. Nur 46 % der Käufe schlugen den Index. Mit kaum merklich anderen Punktzahlen wären es 13 bis 55 % gewesen.
+- **„Sehr sicher“ gibt es nicht.** Selbst bei der besten Aktie erwartet der Bot in 40 Börsentagen nur rund 2 % Gewinn, üblich sind Schwankungen von 5 bis 15 % nach oben und unten.
+- **Große Einsätze lagen nicht öfter richtig.** Von den 112 Einsätzen ab der Hälfte des Kontos schlugen 47 % den Index, bei zufällig gewählten Aktien wären es 48 % gewesen.
+- **20 Maße dafür, wie sicher sich der Bot ist, wurden geprüft.** Mit keinem fanden sich Aktien, die verlässlich besser liefen als der Index. Die beste Aktie der Rangliste lief in den 40 Börsentagen danach im Schnitt 1,3 % schlechter.
+- **Die 14,6 % sind vermutlich geschönt.** Die Regel wurde aus 31 Einstellungen ausgesucht. Doppelt so große Einsätze brachten 3,8 % pro Jahr, halb so große 10,0 %. Kaum merklich andere Punktzahlen ergeben 11 bis 20 % pro Jahr und Einbrüche bis −44 %.
+- **Mit zusätzlich 100 € im Monat** wären aus 14.200 € Einzahlungen 35.235 € geworden, etwas weniger als mit dem S&P 500 (35.350 €) und mit dem Bot (38.932 €). Zwischendurch waren einmal 12.758 € Gewinn wieder weg.
+- **Mehr Hebel auf den breiten Bot brachte in der Rückrechnung mehr als große Einzelwetten**: Stufe 2,5 kam auf 16,6 % pro Jahr bei höchstens −26,8 %, Stufe 3,0 auf 17,1 % bei −28,8 %. Seit 1951 gerechnet hat so viel Hebel aber kaum mehr Ertrag und viel größere Einbrüche gebracht (siehe unten).
+
+Ob sie etwas taugt, zeigt ihr eigenes Übungskonto. Es startet am 23. Dezember 2026 mit 1.000 €.
+
 ## Wie sicher ist der Vorsprung?
 
 Er beträgt 1,9 Punkte pro Jahr. Mischt man die Jahre zufällig neu, liegt er in 90 % der Fälle zwischen −3,8 und +7,5 Punkten. Die Wahrscheinlichkeit, dass der Bot auf Dauer mehr verdient als der Index, liegt danach bei rund 70 %, und das noch ohne Abzug für die 130 Versuche. Um sicher zu sein, bräuchte man bei diesem Vorsprung rund 150 Jahre.
@@ -113,4 +141,4 @@ Nach dem einmaligen Test sind fünf Fehler in den Daten aufgefallen. Sie wurden 
 - **Übernahmen**: Die größten Einzelverluste entstanden, wenn eine leerverkaufte Firma über Nacht übernommen wurde.
 - **Das Sprachmodell** auf dem eigenen Rechner lässt sich nicht ehrlich an der Vergangenheit testen, weil es sie aus dem Training kennen kann. Es kommentiert deshalb nur. Seine Noten werden gespeichert und mit dem verglichen, was danach passiert.
 
-Was der Bot wirklich kann, zeigt erst das Übungskonto. Es läuft seit dem 22. Dezember 2026 und steht im Dashboard unter „Depot“.
+Was beide Strategien wirklich können, zeigen erst die Übungskonten. Das des Bots läuft seit dem 22. Dezember 2026, das von „Volles Risiko“ startet einen Tag später. Beide stehen im Dashboard unter „Depot“, der Vergleich mit dem S&P 500 unter „Ergebnis“.

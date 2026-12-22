@@ -6,8 +6,8 @@
 
 | Uhrzeit in Deutschland | Was passiert |
 |---|---|
-| 14:31, an Börsentagen | **Morgenlauf**, etwa 8 Minuten: Nachrichten der Nacht lesen, 1.500 Firmen bewerten, Orders für die Eröffnung um 15:30 Uhr aufschreiben |
-| 22:45, an Börsentagen | **Abendlauf**: Orders zu den echten Eröffnungskursen abrechnen, Konto bewerten, vorläufigen Plan für morgen machen |
+| 14:31, an Börsentagen | **Morgenlauf**, etwa 8 Minuten: Nachrichten der Nacht lesen, 1.500 Firmen bewerten, für beide Übungskonten die Orders für die Eröffnung um 15:30 Uhr aufschreiben |
+| 22:45, an Börsentagen | **Abendlauf**: Orders zu den echten Eröffnungskursen abrechnen, beide Konten bewerten, vorläufigen Plan für morgen machen |
 | Samstag, 10:00 | **Wochenlauf**, etwa 10 Minuten: neue Börsenkürzel und Firmen übernehmen, selten gehandelte Aktien nachladen |
 
 - Die Uhrzeiten richten sich nach New York. In den Wochen, in denen die Zeitumstellung in den USA und in Europa auseinanderliegt, ist alles eine Stunde früher.
@@ -15,6 +15,17 @@
 - Damit der Bot nach jedem Neustart von selbst läuft: Windows-Taste + R, `shell:startup` eingeben und dort eine Verknüpfung zu `start.bat` ablegen.
 - Bekommt eine Firma ein neues Börsenkürzel oder kommt sie neu an die Börse, trägt der Wochenlauf das selbst nach, auch im Übungskonto. Neue Firmen kommen dazu, sobald sie zu den 2.000 meistgehandelten gehören und Quartalszahlen gemeldet haben.
 - Es läuft immer nur ein Zeitplaner und nur ein Lauf auf einmal. `start.bat` aus Versehen doppelt zu starten schadet also nicht.
+
+### Zwei Strategien, zwei Übungskonten
+
+Beide benutzen dieselbe Rangliste und starten mit 1.000 €. Im Dashboard schaltet man links unter „Strategie“ um.
+
+| | Einsatz | Einstellungen | Übungskonto |
+|---|---|---|---|
+| **Bot** | 25 Käufe und 25 Leerverkäufe, je 1 bis 3 % des Kontos, dazu der Index mit Hebel | `config/bot.yaml` | `data/journal/paper.sqlite` |
+| **Volles Risiko** | meist 1 bis 4 Käufe, bis zu 100 % des Kontos in einer Aktie, keine Leerverkäufe, dazu der Index mit Hebel, auch auf Kredit | `config/risiko.yaml` | `data/journal/paper_risiko.sqlite` |
+
+Wer an einer der beiden Dateien etwas ändert, ändert mitten im Test die Regeln. Das Ergebnis des Übungskontos sagt dann nichts mehr aus.
 
 ### Zweitmeinung des Sprachmodells
 
@@ -44,15 +55,16 @@ docker compose logs -f scheduler
 
 Das Dashboard ist absichtlich nur vom Server selbst erreichbar, denn es hat keine Anmeldung. Vom eigenen Rechner aus geht es durch einen Tunnel: `ssh -L 8501:localhost:8501 user@server`, danach http://localhost:8501 öffnen.
 
-Der Bot darf nur an **einem** Ort laufen. Zwei Kopien führen zwei verschiedene Übungskonten.
+Der Bot darf nur an **einem** Ort laufen. Zwei Kopien führen verschiedene Übungskonten.
 
 ## Wichtige Dateien
 
 | Ort | Inhalt | sichern? |
 |---|---|---|
-| `data/journal/paper.sqlite` | Übungskonto: alle Orders, Käufe, Verkäufe, Kontostände, Noten des Sprachmodells | **ja** |
+| `data/journal/paper.sqlite` | Übungskonto „Bot“: alle Orders, Käufe, Verkäufe, Kontostände, dazu die Noten des Sprachmodells für beide Konten | **ja** |
+| `data/journal/paper_risiko.sqlite` | Übungskonto „Volles Risiko“ | **ja** |
 | `data/news/live.parquet` | selbst gesammelte Schlagzeilen, sonst nirgends zu bekommen | **ja** |
-| `config/bot.yaml`, `.env` | Einstellungen und Schlüssel | **ja** |
+| `config/bot.yaml`, `config/risiko.yaml`, `.env` | Einstellungen und Schlüssel | **ja** |
 | `data/journal/bot.log` | was wann gelaufen ist, samt Fehlern | nein |
 | der Rest von `data/` | Kurse, Bilanzen, Archive | nein, `python scripts/build_history.py` baut ihn neu |
 
@@ -72,7 +84,7 @@ Der Bot darf nur an **einem** Ort laufen. Zwei Kopien führen zwei verschiedene 
 Der Bot schickt keine Orders an einen Broker, und das ist Absicht: Für einen Vorteil gegenüber einem einfachen Indexfonds gibt es bisher keinen Beweis (siehe [ERGEBNISSE.md](ERGEBNISSE.md)). Wer seine Liste trotzdem von Hand nachbaut, sollte vorher Folgendes wissen:
 
 - **Leerverkäufe und Hebel** gehen für Privatanleger praktisch nur über CFDs. Beim Kauf zahlt man dafür Geldmarktzins plus rund 3 % pro Jahr, beim Leerverkauf bekommt man Geldmarktzins minus rund 3 %. Der Bot rechnet das ein.
-- **Kleine Beträge**: Bei 1.000 € ist eine Position 10 bis 30 € groß. Das geht nur mit Bruchstücken von Aktien und ohne feste Gebühr je Order. Schon 1 € Gebühr je Order würde alles auffressen.
+- **Kleine Beträge**: Bei 1.000 € ist eine Position der Strategie „Bot“ 10 bis 30 € groß. Das geht nur mit Bruchstücken von Aktien und ohne feste Gebühr je Order. Schon 1 € Gebühr je Order würde alles auffressen.
 - **SPY und UPRO** können Privatanleger in Deutschland in der Regel nicht kaufen, weil das vorgeschriebene Informationsblatt fehlt. Entsprechungen sind ein gewöhnlicher S&P-500-ETF und der WisdomTree S&P 500 3x Daily Leveraged (IE00B7Y34M31) oder der Xtrackers S&P 500 2x Leveraged Daily Swap (LU0411078552). Beim zweiten in `config/bot.yaml` die Zeile `etf_lever: 2` setzen. Die Kosten vorher im Basisinformationsblatt prüfen: Für das dreifache Produkt nennen verschiedene Portale 0,75 bis 3,8 % pro Jahr, der Bot rechnet mit 2,5 %.
 - **Steuern, Wechselkurs und Umtauschgebühren** sind in keiner Zahl enthalten. Der Bot schichtet viel um, deshalb wird fast jeder Gewinn sofort versteuert.
-- **Verluste**: Auf der eingestellten höchsten Stufe waren es im Test zeitweise 25 %. In einer langen Krise können es auch 50 % sein.
+- **Verluste**: Beim Bot waren es im Test zeitweise 25 %, bei „Volles Risiko“ 36 %. In einer langen Krise können es auch 50 % und mehr sein. Steckt alles in einer Aktie und fällt sie über Nacht um 30 %, sind 30 % des Kontos weg, bevor irgendjemand verkaufen kann.
