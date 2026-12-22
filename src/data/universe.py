@@ -76,6 +76,7 @@ def by_sector() -> dict[str, list[str]]:
 # ---------------------------------------------------------------------------
 
 PIT_FILE = META_DIR / "sp500_hist" / "components.csv"
+TICKERS = META_DIR / "tickers.csv"          # which share a ticker meant until when, written by us_universe
 
 
 def _yf(t: str) -> str:
@@ -104,12 +105,78 @@ def pit_symbols(since: str = "2021-01-01") -> list[str]:
     return sorted(set().union(*rows["members"]))
 
 
+# Old index tickers that live on under another symbol, with the last day the old
+# symbol was in use. Price files are named after today's symbol, so 2018's "FB"
+# has to be looked up as META. Several old symbols have since been handed to
+# other companies, which is why the date matters.
+RENAMED: dict[str, tuple[str, str]] = {
+    "ABC": ("COR", "2023-08-29"), "ADS": ("BFH", "2022-04-03"), "ANTM": ("ELV", "2022-06-27"),
+    "ARNC": ("HWM", "2020-03-31"), "BBT": ("TFC", "2019-12-06"), "BHGE": ("BKR", "2019-10-17"),
+    "BK": ("BNY", "2026-12-31"), "BLL": ("BALL", "2022-05-09"), "CDAY": ("DAY", "2024-01-31"),
+    "COG": ("CTRA", "2021-10-01"), "CTL": ("LUMN", "2020-09-17"), "DISCA": ("WBD", "2022-04-08"),
+    "DWDP": ("DD", "2019-05-31"), "FB": ("META", "2022-06-08"), "FBHS": ("FBIN", "2022-12-14"),
+    "FI": ("FISV", "2025-11-10"), "FLT": ("CPAY", "2024-03-24"), "GPS": ("GAP", "2024-08-21"),
+    "HCP": ("DOC", "2019-11-04"), "HFC": ("DINO", "2022-03-14"), "HRS": ("LHX", "2019-06-28"),
+    "JEC": ("J", "2019-12-09"), "KORS": ("CPRI", "2018-12-31"), "LB": ("BBWI", "2021-08-02"),
+    "MMC": ("MRSH", "2026-12-31"), "MYL": ("VTRS", "2020-11-16"), "NLOK": ("GEN", "2022-11-07"),
+    "PEAK": ("DOC", "2024-03-01"), "PKI": ("RVTY", "2023-05-15"), "PX": ("LIN", "2018-10-30"),
+    "RE": ("EG", "2023-07-09"), "SATS": ("ECHO", "2026-06-23"), "SYMC": ("GEN", "2019-11-04"), "TMK": ("GL", "2019-08-08"),
+    "UTX": ("RTX", "2020-04-02"), "WLTW": ("WTW", "2022-01-09"), "WYND": ("TNL", "2021-02-16"),
+    "CBS": ("PSKY", "2019-12-04"), "VIAC": ("PSKY", "2022-02-15"),
+    "PARA": ("PSKY", "2025-08-06"), "WPI": ("AGN", "2013-01-23"), "ACT": ("AGN", "2015-06-14"),
+}
+
+
+# Symbols that belonged to one company and were later handed to another one that
+# is (or was) in the index too: symbol -> (series of the former owner, last day).
+# Yahoo files Dow Chemical's old history under DD (via DowDuPont); the original
+# DuPont has no surviving series at all. AGN holds Actavis, which bought the old
+# Allergan and took over its symbol.
+REUSED: dict[str, tuple[str, str]] = {
+    "DOW": ("DD", "2017-08-31"),
+    "DD": ("DD-OLD", "2017-08-31"),
+    "IR": ("TT", "2020-02-28"),
+    "AGN": ("AGN-OLD", "2015-03-16"),
+}
+
+
+def series_id(ticker: str, date=None, grace_days: int = 0) -> str:
+    """Name of the price series that belongs to `ticker` as used on `date`.
+    `grace_days` tolerates index lists that adopt a new symbol a few days late."""
+    t = _yf(str(ticker))
+    when = pd.Timestamp(date) if date is not None else None
+    if when is not None and t in REUSED and when <= pd.Timestamp(REUSED[t][1]):
+        return REUSED[t][0]
+    seen = set()
+    while t in RENAMED and t not in seen:
+        new, last_day = RENAMED[t]
+        if when is not None and when > pd.Timestamp(last_day) + pd.Timedelta(days=grace_days):
+            break
+        seen.add(t)
+        t = new
+    return t
+
+
+def members_on(date, members) -> set[str]:
+    """Price-series ids of an index member list that was valid on `date`."""
+    return {series_id(t, date, grace_days=60) for t in members}
+
+
+def pit_series(since: str = "2012-01-01") -> list[str]:
+    """Price-series ids of every index member since `since`."""
+    hist = load_pit_history()
+    start = hist[hist["date"] <= since].tail(1)
+    rows = pd.concat([start, hist[hist["date"] > since]])
+    return sorted(set().union(*(members_on(d, m) for d, m in zip(rows["date"], rows["members"]))))
+
+
 def membership_mask(dates: pd.DatetimeIndex, tickers: list[str]) -> pd.DataFrame:
-    """Boolean date x ticker frame: was the ticker an index member that day?"""
+    """Boolean date x series frame: was the company an index member that day?
+    Members are looked up under the symbol they carried back then."""
+    import numpy as np
     hist = load_pit_history()
     pos = hist["date"].searchsorted(dates, side="right") - 1
     cols = {t: i for i, t in enumerate(tickers)}
-    import numpy as np
     arr = np.zeros((len(dates), len(tickers)), dtype=bool)
     cache: dict[int, np.ndarray] = {}
     for r, p in enumerate(pos):
@@ -117,9 +184,9 @@ def membership_mask(dates: pd.DatetimeIndex, tickers: list[str]) -> pd.DataFrame
             continue
         if p not in cache:
             row = np.zeros(len(tickers), dtype=bool)
-            for t in hist["members"].iloc[p]:
-                if t in cols:
-                    row[cols[t]] = True
+            for s in members_on(hist["date"].iloc[p], hist["members"].iloc[p]):
+                if s in cols:
+                    row[cols[s]] = True
             cache[p] = row
         arr[r] = cache[p]
     return pd.DataFrame(arr, index=dates, columns=tickers)

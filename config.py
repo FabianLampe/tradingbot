@@ -14,7 +14,10 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 load_dotenv(PROJECT_ROOT / ".env")
 
 # ---- Storage paths ----
-DATA_DIR = Path(os.getenv("DATA_DIR", PROJECT_ROOT / "data")).resolve()
+# A relative DATA_DIR is meant relative to the project, not to wherever the
+# program happens to be started from (scheduler, dashboard, shell ...).
+_data = Path(os.getenv("DATA_DIR") or "data")
+DATA_DIR = (_data if _data.is_absolute() else PROJECT_ROOT / _data).resolve()
 PRICES_DIR = DATA_DIR / "prices"
 NEWS_DIR = DATA_DIR / "news"
 MACRO_DIR = DATA_DIR / "macro"
@@ -27,18 +30,8 @@ for d in (PRICES_DIR, NEWS_DIR, MACRO_DIR, META_DIR, MODELS_DIR, JOURNAL_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
 
-def load_whitelist() -> dict:
-    """Load curated source whitelist (Twitter/Reddit/News)."""
-    import yaml
-    path = CONFIG_DIR / "whitelist.yaml"
-    if not path.exists():
-        return {}
-    return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-
 # ---- API keys (None if not set — modules check before calling) ----
-FINNHUB_API_KEY = os.getenv("FINNHUB_API_KEY") or None
 FRED_API_KEY = os.getenv("FRED_API_KEY") or None
-ALPHAVANTAGE_API_KEY = os.getenv("ALPHAVANTAGE_API_KEY") or None
 
 # ---- Defaults ----
 # History depth for initial S&P 500 download. 15y is enough to span

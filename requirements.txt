@@ -1,65 +1,32 @@
-# ---- Core data ----
-yfinance>=0.2.40
-pandas>=2.1.0
-numpy>=1.26.0
-pyarrow>=15.0.0           # Parquet IO
+# Python 3.12. PyTorch first, with the build for your graphics card:
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128      (RTX 50xx needs cu128)
+#   pip install torch                                                         (no graphics card: slow, but works)
+torch>=2.7
 
-# ---- HTTP / scraping ----
-requests>=2.31.0
-lxml>=5.0.0               # for pandas.read_html (S&P 500 list)
-html5lib>=1.1
-beautifulsoup4>=4.12.0
+# data
+yfinance>=1.0
+pandas>=3.0
+numpy>=2.0
+pyarrow>=18.0
+requests>=2.31
+lxml>=5.0                 # reads the S&P 500 list
+huggingface_hub>=1.0      # only for scripts/build_history.py
+fredapi>=0.5.1            # only used if FRED_API_KEY is set
+tzdata                    # time zones on Windows
 
-# ---- News APIs ----
-finnhub-python>=2.4.20
+# language models that read the headlines
+transformers>=5.0
 
-# ---- Macro data ----
-fredapi>=0.5.1
+# settings and schedule
+python-dotenv>=1.0
+pyyaml>=6.0
+apscheduler>=3.10,<4
 
-# ---- Config ----
-python-dotenv>=1.0.0
-
-# ---- Notebooks ----
-jupyterlab>=4.0.0
-ipykernel>=6.29.0
-ipywidgets>=8.1.0
-
-# ---- Viz ----
-matplotlib>=3.8.0
-seaborn>=0.13.0
-plotly>=5.18.0
-
-# ---- Utilities ----
-tqdm>=4.66.0
-
-# ---- Phase 2 (NLP / sentiment) ----
-# Install PyTorch separately with CUDA support, e.g.:
-#   pip install torch --index-url https://download.pytorch.org/whl/cu128
-#   (cu128 is required for RTX 50xx / Blackwell GPUs)
-transformers>=4.40.0
-sentencepiece>=0.2.0
-accelerate>=0.30.0
-
-# ---- Phase 2 (technical indicators / ML) ----
-ta>=0.11.0
-scikit-learn>=1.4.0
-xgboost>=2.0.0
-pyyaml>=6.0           # whitelist config
-shap>=0.45.0          # Phase 3: feature attribution
-
-# ---- Phase 3 (curated sources + LLM) ----
-praw>=7.7.1           # Reddit
-feedparser>=6.0.10    # RSS news
-anthropic>=0.30.0     # Claude API for post-mortems
-ollama>=0.4.0         # local LLM backend for post-mortems
-
-# ---- Phase 4 (RAG knowledge base) ----
-chromadb>=0.5.0
-sentence-transformers>=3.0.0
-sec-edgar-downloader>=5.0.0
-
-# ---- Phase 5 (UI / orchestration) ----
-streamlit>=1.35.0
-plotly>=5.18.0
+# dashboard and messages
+streamlit>=1.50
+plotly>=6.0
+networkx>=3.0
 python-telegram-bot>=21.0
-apscheduler>=3.10.0
+
+# tests
+pytest>=8.0

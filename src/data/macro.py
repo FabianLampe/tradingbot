@@ -20,6 +20,8 @@ FRED_SERIES = {
     "BAMLH0A0HYM2": "m_hy_spread",
     "DTWEXBGS": "m_usd_index",
     "DCOILWTICO": "m_wti",
+    "DTB3": "m_us3m",            # money-market rate, needed for the interest on credit and shorts
+    "DEXUSEU": "m_eurusd",
 }
 
 YF_PROXIES = {
@@ -29,6 +31,7 @@ YF_PROXIES = {
     "DX-Y.NYB": "m_usd_index",
     "CL=F": "m_wti",
     "GC=F": "m_gold",
+    "EURUSD=X": "m_eurusd",
 }
 
 
