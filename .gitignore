@@ -3,7 +3,7 @@
 .env.local
 
 # data (never commit downloaded market data)
-data/
+/data/
 *.parquet
 *.db
 *.sqlite

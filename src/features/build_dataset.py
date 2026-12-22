@@ -92,7 +92,7 @@ def build_per_symbol(
         prices = db.read_prices(symbol)
     except FileNotFoundError:
         return None
-    if prices.empty:
+    if len(prices) < 260:   # 200-day EMA needs about a year of history
         return None
 
     # technical features
@@ -132,6 +132,9 @@ def build_dataset(
     up_thresh: float = 0.01,
     down_thresh: float = 0.01,
     include_cross_sentiment: bool = True,
+    cross_sectional: bool = False,
+    relative_label: bool = False,
+    momentum: bool = False,
 ) -> pd.DataFrame:
     """Build the full long-format supervised dataset for many symbols.
 
@@ -170,6 +173,63 @@ def build_dataset(
             new_cols = [c for c in keep_cols if c not in ("date", "symbol")]
             full[new_cols] = full[new_cols].fillna(0.0)
 
+    if momentum:
+        full = add_momentum_features(full)
+    if cross_sectional:
+        full = add_cross_sectional_features(full)
+    if relative_label:
+        full = apply_relative_label(full, thresh=up_thresh / 2)
+    return full
+
+
+def add_momentum_features(full: pd.DataFrame) -> pd.DataFrame:
+    """Classic factor signals: 6/12-month momentum (skipping the last month),
+    distance to the 52-week high and volatility-adjusted momentum."""
+    full = full.sort_values(["symbol", "date"]).copy()
+    g = full.groupby("symbol")["adj_close"]
+    lag21 = g.shift(21)
+    full["mom_6m_skip1m"] = np.log(lag21 / g.shift(126))
+    full["mom_12m_skip1m"] = np.log(lag21 / g.shift(252))
+    high52 = g.transform(lambda x: x.rolling(252, min_periods=120).max())
+    full["dist_52w_high"] = full["adj_close"] / high52 - 1
+    full["mom_risk_adj"] = full["ret_60d"] / full["vol_60d_ann"].replace(0, np.nan)
+    return full
+
+
+XS_RANK_COLS = ["ret_5d", "ret_20d", "ret_60d", "vol_20d_ann", "rsi_14",
+                "ema_50_spread", "ema_200_spread", "vol_ratio", "sent_mean",
+                "mom_6m_skip1m", "mom_12m_skip1m", "dist_52w_high", "mom_risk_adj"]
+MARKET_SYMBOL = "SPY"
+
+
+def add_cross_sectional_features(full: pd.DataFrame) -> pd.DataFrame:
+    """Per-date percentile ranks of key features plus market-regime columns
+    (the benchmark's own trend/vol broadcast to every row). Uses only
+    same-day information, so no look-ahead."""
+    full = full.copy()
+    full["date"] = pd.to_datetime(full["date"])
+    g = full.groupby("date")
+    for c in XS_RANK_COLS:
+        if c in full.columns:
+            full[f"xs_rank_{c}"] = g[c].rank(pct=True)
+    mkt = full.loc[full["symbol"] == MARKET_SYMBOL,
+                   ["date", "ret_20d", "ret_60d", "ema_200_spread", "vol_20d_ann"]]
+    if not mkt.empty:
+        mkt = mkt.rename(columns=lambda c: c if c == "date" else f"mkt_{c}")
+        full = full.merge(mkt, on="date", how="left")
+        full["rel_ret_20d"] = full["ret_20d"] - full["mkt_ret_20d"]
+        full["rel_ret_60d"] = full["ret_60d"] - full["mkt_ret_60d"]
+    return full
+
+
+def apply_relative_label(full: pd.DataFrame, thresh: float = 0.005) -> pd.DataFrame:
+    """Re-label as out/under-performance vs. the same-day cross-sectional
+    mean. Ranking models care about relative, not absolute, moves."""
+    full = full.copy()
+    rel = full["fwd_return"] - full.groupby("date")["fwd_return"].transform("mean")
+    full["fwd_class"] = 0
+    full.loc[rel > thresh, "fwd_class"] = 1
+    full.loc[rel < -thresh, "fwd_class"] = -1
     return full
 
 

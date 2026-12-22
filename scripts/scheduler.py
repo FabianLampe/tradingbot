@@ -65,6 +65,24 @@ def job_postmortems():
     subprocess.run([sys.executable, "scripts/run_postmortems.py", "--limit", "20"])
 
 
+def job_weekly_retune():
+    """Sunday 05:00 — re-tune the deployed variant's trading parameters on the
+    most recent 12 months and retrain the production model (stetige Anpassung)."""
+    import json, subprocess, sys
+    strat_path = PROJECT_ROOT / "config" / "strategy.json"
+    if not strat_path.exists():
+        log.info("No strategy.json — skipping retune")
+        return
+    strat = json.loads(strat_path.read_text())
+    variant = strat.get("variant")
+    if not variant:
+        log.info("strategy.json has no variant (old format) — skipping retune")
+        return
+    log.info("Cron: weekly retune of %s (%s)", variant, strat.get("universe", "etfs"))
+    subprocess.run([sys.executable, "scripts/experiments.py", "--finalize", variant,
+                    "--universe", strat.get("universe", "etfs")], cwd=PROJECT_ROOT)
+
+
 def main():
     scheduler = BlockingScheduler(timezone="Europe/Berlin")
     scheduler.add_job(
@@ -86,6 +104,11 @@ def main():
         job_postmortems,
         CronTrigger(day_of_week="sun", hour=4, minute=0),
         id="postmortems",
+    )
+    scheduler.add_job(
+        job_weekly_retune,
+        CronTrigger(day_of_week="sun", hour=5, minute=0),
+        id="weekly_retune",
     )
     log.info("Scheduler started (universe=%s). Jobs:", UNIVERSE)
     for j in scheduler.get_jobs():

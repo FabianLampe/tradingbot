@@ -14,7 +14,10 @@ Two backends:
   - **claude** (default): Anthropic API, fast & high quality, costs ~$0.01/postmortem
   - **local**: HuggingFace transformers, runs on the user's GPU farm, no cost
 
-Switch via env `LLM_BACKEND=claude|local` and `LLM_MODEL=...`.
+  - **ollama**: model served by a local Ollama instance (recommended for
+    local use; default gemma4:26b-a4b-it-qat, fits a 16 GB GPU)
+
+Switch via env `LLM_BACKEND=claude|local|ollama` and `LLM_MODEL=...`.
 """
 from __future__ import annotations
 
@@ -128,8 +131,24 @@ def _generate_local(prompt: str, model: str) -> str:
     return tok.decode(out[0][inputs.input_ids.shape[1]:], skip_special_tokens=True)
 
 
+def _generate_ollama(prompt: str, model: str) -> str:
+    """Run a model served by a local Ollama instance (keeps the model loaded
+    between calls, unlike the HF path)."""
+    import ollama  # type: ignore
+    client = ollama.Client(host=os.getenv("OLLAMA_HOST", "http://localhost:11434"))
+    resp = client.chat(
+        model=model,
+        messages=[{"role": "user", "content": prompt}],
+        options={"temperature": 0.2, "num_predict": 1200, "num_ctx": 8192},
+        keep_alive="10m",
+        think=os.getenv("OLLAMA_THINK", "false").lower() == "true",
+    )
+    return resp["message"]["content"].strip()
+
+
 def write_postmortem(req: PostmortemRequest) -> tuple[str, str]:
     """Returns (analysis_text, model_id_used)."""
+    import config  # noqa: F401  (loads .env so LLM_* settings apply)
     backend = os.getenv("LLM_BACKEND", "claude").lower()
     if backend == "claude":
         model = os.getenv("LLM_MODEL", "claude-sonnet-4-6")
@@ -137,6 +156,9 @@ def write_postmortem(req: PostmortemRequest) -> tuple[str, str]:
     elif backend == "local":
         model = os.getenv("LLM_MODEL", "Qwen/Qwen2.5-7B-Instruct")
         text = _generate_local(build_prompt(req), model=model)
+    elif backend == "ollama":
+        model = os.getenv("LLM_MODEL", "gemma4:26b-a4b-it-qat")
+        text = _generate_ollama(build_prompt(req), model=model)
     else:
         raise ValueError(f"Unknown LLM_BACKEND: {backend}")
     return text, f"{backend}:{model}"

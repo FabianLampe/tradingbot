@@ -121,11 +121,13 @@ def step_retrain(
     force_full: bool = False,
 ) -> Predictor:
     """Daily warm-start update, OR full retrain if forced (drift / weekly job)."""
-    dataset = build_dataset.build_dataset(symbols, horizon_days=horizon_days)
+    dataset = _dataset(symbols, horizon_days)
     if dataset.empty:
         raise RuntimeError("Empty dataset — check that prices + features built correctly.")
 
     feature_cols = build_dataset.feature_columns(dataset)
+    # rows whose forward return is not known yet carry a fake "flat" label
+    dataset = dataset.dropna(subset=["fwd_return"])
 
     do_full = force_full
     if not do_full:
@@ -139,7 +141,9 @@ def step_retrain(
             do_full = True
 
     if do_full:
-        predictor = Predictor(feature_cols=feature_cols, horizon_days=horizon_days)
+        strat = load_strategy() or {}
+        predictor = Predictor(feature_cols=feature_cols, horizon_days=horizon_days,
+                              kind=strat.get("model_kind", "class"))
         cutoff = dataset["date"].quantile(0.9)
         train = dataset[dataset["date"] < cutoff]
         val = dataset[dataset["date"] >= cutoff]
@@ -162,6 +166,80 @@ def step_drift_check() -> "object | None":
     return rep
 
 
+def load_strategy() -> dict | None:
+    """Tuned settings written by scripts/leverage_sim.py (None if absent)."""
+    import json
+    path = config.CONFIG_DIR / "strategy.json"
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+def _universe_symbols(universe_size: str) -> list[str]:
+    """The deployed strategy's universe wins over the CLI default. For the
+    single-stock universe ("pit") that is today's S&P 500 plus SPY, which
+    feeds the market-regime features but is never recommended."""
+    strat = load_strategy() or {}
+    uni = strat.get("universe", universe_size)
+    if uni == "pit":
+        return universe.symbols() + ["SPY"]
+    if uni == "etfs":
+        return universe.etf_symbols()
+    if uni == "sp500":
+        return universe.symbols()
+    return universe.all_symbols()
+
+
+def _rule_scores(today: pd.DataFrame, strat: dict):
+    """Non-ML strategies (same formula as scripts/experiments.py)."""
+    if strat.get("rule") == "momentum":
+        return today["mom_12m_skip1m"].rank(pct=True).mul(2).sub(1).values
+    raise ValueError(f"unknown rule {strat.get('rule')}")
+
+
+def _dataset(symbols: list[str], horizon_days: int) -> pd.DataFrame:
+    """Build the dataset with the same feature set the deployed strategy
+    was tuned with (config/strategy.json); defaults otherwise."""
+    strat = load_strategy() or {}
+    return build_dataset.build_dataset(
+        symbols, horizon_days=horizon_days,
+        include_cross_sentiment=strat.get("include_cross_sentiment", True),
+        **strat.get("dataset_kwargs", {}),
+    )
+
+
+def _risk_on() -> bool:
+    """SPY above its 200-day SMA (same rule as the simulator)."""
+    try:
+        px = db.read_prices("SPY")["adj_close"]
+        return bool(px.iloc[-1] > px.rolling(200).mean().iloc[-1])
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _size_positions(rec: pd.DataFrame, strat: dict) -> pd.DataFrame:
+    """Same sizing rule as the simulator: score-weighted, scaled to the
+    target volatility, gross leverage capped at max_leverage."""
+    import numpy as np
+    if rec.empty:
+        return rec.assign(weight=[], notional_eur=[])
+    from src.features import returns as ret
+    sign = rec["action"].map({"long": 1.0, "short": -1.0})
+    raw = rec["score"].abs() * sign
+    base = raw / raw.abs().sum()
+    rets = ret.build_close_panel(rec["symbol"].tolist()).pct_change().tail(60).fillna(0.0)
+    port_vol = float((rets[rec["symbol"]].values @ base.values).std() * np.sqrt(252))
+    lev = strat["target_vol"] / port_vol if port_vol > 0 else 1.0
+    lev = float(np.clip(lev, 0.0, strat["max_leverage"]))
+    if strat.get("regime", "off") != "off" and not _risk_on():
+        if strat["regime"] == "cash":
+            log.info("Regime-Filter: SPY unter 200-Tage-Linie -> Cash.")
+            return rec.iloc[0:0].assign(weight=[], notional_eur=[])
+        lev = min(lev, 1.0)
+    rec = rec.copy()
+    rec["weight"] = (base * lev).round(3).values
+    rec["notional_eur"] = (rec["weight"].abs() * strat.get("capital", 1000.0)).round(2)
+    return rec
+
+
 @_safe("generate recommendations")
 def step_generate_recommendations(
     predictor: Predictor,
@@ -169,19 +247,40 @@ def step_generate_recommendations(
     top_n_long: int = 10,
     top_n_short: int = 5,
 ) -> pd.DataFrame:
-    """Build today's feature row per symbol, predict, save Top-N."""
-    dataset = build_dataset.build_dataset(symbols, horizon_days=predictor.horizon_days)
+    """Build today's feature row per symbol, predict, save Top-N.
+
+    If config/strategy.json exists, its tuned top_n / min_score / shorting
+    rules apply and each row gets a position size (weight x capital)."""
+    strat = load_strategy()
+    dataset = _dataset(symbols, predictor.horizon_days)
     if dataset.empty:
         raise RuntimeError("No dataset rows for recommendations.")
 
     today = dataset.sort_values("date").groupby("symbol").tail(1)
     today = today.dropna(subset=predictor.feature_cols)
-    today["score"] = predictor.predict_score(today)
+    if strat and strat.get("universe") == "pit":
+        today = today[today["symbol"] != "SPY"]
+    if strat and strat.get("model_kind") == "rule":
+        today = today.dropna(subset=["mom_12m_skip1m"])
+        today["score"] = _rule_scores(today, strat)
+    else:
+        today["score"] = predictor.predict_score(today)
     today = today.sort_values("score", ascending=False)
 
-    longs = today.head(top_n_long).assign(action="long")
-    shorts = today.tail(top_n_short).assign(action="short")
+    if strat:
+        top_n_long = int(strat["top_n"])
+        top_n_short = int(strat["top_n"]) if strat.get("allow_short") else 0
+        longs = today[today["score"] >= strat["min_score"]].head(top_n_long).assign(action="long")
+        shorts = (today[today["score"] <= -strat["min_score"]].tail(top_n_short).assign(action="short")
+                  if top_n_short else today.iloc[0:0].assign(action="short"))
+    else:
+        longs = today.head(top_n_long).assign(action="long")
+        shorts = today.tail(top_n_short).assign(action="short")
     rec = pd.concat([longs, shorts])[["date", "symbol", "score", "action"]]
+    if strat:
+        rec = _size_positions(rec, strat)
+        if rec.empty:
+            log.info("Kein Signal über min_score %.2f — Empfehlung: Cash.", strat["min_score"])
     rec.to_parquet(config.JOURNAL_DIR / "today_recommendations.parquet", index=False)
 
     # log to trade journal
@@ -254,12 +353,7 @@ def run_daily_eod(universe_size: str = "etfs", force_full_retrain: bool = False)
     log.info("=== DAILY END-OF-DAY RUN ===  (universe=%s, full_retrain=%s)",
              universe_size, force_full_retrain)
 
-    if universe_size == "etfs":
-        symbols = universe.etf_symbols()
-    elif universe_size == "sp500":
-        symbols = universe.symbols()
-    else:
-        symbols = universe.all_symbols()
+    symbols = _universe_symbols(universe_size)
     log.info("Universe size: %d symbols", len(symbols))
 
     n_evaluated = step_evaluate_outcomes()
@@ -280,7 +374,9 @@ def run_daily_eod(universe_size: str = "etfs", force_full_retrain: bool = False)
     scorer = sentiment.FinBERTScorer()
     n_news = step_refresh_news(symbols, scorer=scorer)
 
-    predictor = step_retrain(symbols, force_full=force_full_retrain)
+    strat = load_strategy()
+    horizon = int(strat["hold_days"]) if strat else 5
+    predictor = step_retrain(symbols, horizon_days=horizon, force_full=force_full_retrain)
     rec = step_generate_recommendations(predictor, symbols) if predictor is not None else None
 
     summary = {
@@ -302,12 +398,7 @@ def run_daily_eod(universe_size: str = "etfs", force_full_retrain: bool = False)
 def run_premarket(universe_size: str = "etfs") -> dict:
     """Pre-market pipeline (~14:30 dt. time)."""
     log.info("=== PRE-MARKET RUN ===  (universe=%s)", universe_size)
-    if universe_size == "etfs":
-        symbols = universe.etf_symbols()
-    elif universe_size == "sp500":
-        symbols = universe.symbols()
-    else:
-        symbols = universe.all_symbols()
+    symbols = _universe_symbols(universe_size)
 
     try:
         predictor = Predictor.load("predictor")
@@ -315,7 +406,7 @@ def run_premarket(universe_size: str = "etfs") -> dict:
         log.error("No trained predictor — run EOD first.")
         return {"error": "no predictor"}
 
-    dataset = build_dataset.build_dataset(symbols, horizon_days=predictor.horizon_days)
+    dataset = _dataset(symbols, predictor.horizon_days)
     today = dataset.sort_values("date").groupby("symbol").tail(1).dropna(subset=predictor.feature_cols)
     scorer = sentiment.FinBERTScorer()
     rec = pre_mod.run_premarket(symbols, today, predictor, scorer=scorer, top_n=10)

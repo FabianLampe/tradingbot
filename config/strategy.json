@@ -1,0 +1,29 @@
+{
+  "capital": 1000.0,
+  "max_leverage": 5.0,
+  "hold_days": 10,
+  "top_n": 3,
+  "min_score": 0.0,
+  "allow_short": true,
+  "target_vol": 0.6,
+  "stop_loss": 1.0,
+  "cost_bps": 5.0,
+  "financing_rate": 0.06,
+  "short_borrow_rate": 0.01,
+  "margin_call": 0.2,
+  "regime": "cap1",
+  "universe": "pit",
+  "variant": "S2",
+  "variant_desc": "Einzelaktien: Momentum ohne ML, aggressives Profil",
+  "dataset_kwargs": {
+    "momentum": true
+  },
+  "include_cross_sentiment": false,
+  "model_kind": "rule",
+  "risk": "aggressive",
+  "rule": "momentum",
+  "tuned_on": "2025-12-18..2026-12-18",
+  "tuned_at": "2026-12-19T21:26:51.038151",
+  "vault_return": -0.15697721959975286,
+  "vault_spy_return": -0.010124218319643274
+}

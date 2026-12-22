@@ -34,7 +34,8 @@ tqdm>=4.66.0
 
 # ---- Phase 2 (NLP / sentiment) ----
 # Install PyTorch separately with CUDA support, e.g.:
-#   pip install torch --index-url https://download.pytorch.org/whl/cu124
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128
+#   (cu128 is required for RTX 50xx / Blackwell GPUs)
 transformers>=4.40.0
 sentencepiece>=0.2.0
 accelerate>=0.30.0
@@ -50,6 +51,7 @@ shap>=0.45.0          # Phase 3: feature attribution
 praw>=7.7.1           # Reddit
 feedparser>=6.0.10    # RSS news
 anthropic>=0.30.0     # Claude API for post-mortems
+ollama>=0.4.0         # local LLM backend for post-mortems
 
 # ---- Phase 4 (RAG knowledge base) ----
 chromadb>=0.5.0
