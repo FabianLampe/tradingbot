@@ -19,7 +19,7 @@ from src.storage import db
 
 STATE = config.META_DIR / "refresh.json"
 MOST_TRADED = 2000          # 1,500 are tradable; the rest are candidates for the next review
-BENCH = ["SPY"]
+FUNDS = ["SPY", "GLD"]                          # the index and gold
 
 
 def read_state() -> dict:
@@ -58,9 +58,9 @@ def live_symbols(everything: bool = False, extra: tuple[str, ...] = ()) -> list[
 
 def update_prices(symbols: list[str], log=print) -> None:
     """Fetch prices and make sure that they really are up to date."""
-    prices.refresh(BENCH + symbols)
+    prices.refresh(FUNDS + symbols)
     want = calendar.last_session()
-    last = {s: db.read_prices(s).index.max() for s in BENCH + symbols if db.price_path(s).exists()}
+    last = {s: db.read_prices(s).index.max() for s in FUNDS + symbols if db.price_path(s).exists()}
     old = [s for s, d in last.items() if d < want]
     if 0 < len(old) <= 0.5 * len(last):                     # a second try for the gaps
         prices.refresh(old)

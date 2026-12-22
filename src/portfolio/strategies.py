@@ -1,7 +1,8 @@
-"""Two ways to bet on the same ranking, each with its own rules, paper account and backtest.
+"""Three ways to bet on the same ranking, each with its own rules, paper account and backtest.
 
   Bot             many small positions, long and short        config/bot.yaml
   Volles Risiko   few big bets, up to all money in one share  config/risiko.yaml
+  Bot mit Gold    like Bot, more market risk, gold on credit  config/gold.yaml
 
 And a guest for comparison, whose orders are written by the language model Claude Sonnet (src/runtime/guest.py):
 
@@ -37,7 +38,9 @@ RISK = Strategy("Volles Risiko", config.CONFIG_DIR / "risiko.yaml", config.JOURN
                 # 22 Dec 2026, output in data/results_schlusstest_risiko_2026-12-22. New to that year were only the rules
                 # for the bets: the ranking had been looked at there before, with the strategy above.
                 {"Volles Risiko": 0.2111, "S&P 500": 0.0933})
-ALL = (BOT, RISK)
+GOLD = Strategy("Bot mit Gold", config.CONFIG_DIR / "gold.yaml", config.JOURNAL_DIR / "paper_gold.sqlite", "today_gold.json",
+                "weight_gold", "gold", {"Bot mit Gold": 0.1428, "S&P 500": 0.0929})
+ALL = (BOT, RISK, GOLD)
 SONNET = Strategy("Sonnet", config.CONFIG_DIR / "sonnet.yaml", config.JOURNAL_DIR / "paper_sonnet.sqlite", "today_sonnet.json",
                   "weight_sonnet", "sonnet")
 GUESTS = (SONNET,)                  # booked every evening like the others, but the bot never plans for them

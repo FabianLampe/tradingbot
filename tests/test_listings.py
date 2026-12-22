@@ -156,7 +156,7 @@ def test_every_paper_account_follows_a_rebuilt_register(world):
         paper.place_orders("2026-11-23", [{"symbol": "OLDT", "action": "Kaufen", "value": 20.0}], "2026-11-20T22:00", s.account)
     db.save(listings._csv(us_universe.REGISTRY).replace({"symbol": {"OLDT": "FRESH"}}), us_universe.REGISTRY)
     listings.follow_account(before, log=lambda m: None)
-    assert [paper.open_orders(s.account)["symbol"].tolist() for s in strategies.ALL] == [["FRESH"], ["FRESH"]]
+    assert [paper.open_orders(s.account)["symbol"].tolist() for s in strategies.ALL] == [["FRESH"]] * len(strategies.ALL)
 
 
 def test_the_industry_code_tells_the_sector():

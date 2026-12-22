@@ -19,7 +19,7 @@ import pandas as pd
 import config
 from src.explain import review
 from src.model import ranking, table
-from src.portfolio import settings, simulator, strategies
+from src.portfolio import gold, settings, simulator, strategies
 from src.portfolio.builder import market_exposure
 from src.portfolio.strategies import Strategy
 
@@ -45,6 +45,12 @@ VARIANTS: dict[str, dict[str, tuple[dict, str, bool]]] = {
         "Doppelt so große Einsätze": ({"bet": 0.5}, "voll", False),
         "Halb so große Einsätze": ({"bet": 0.125}, "voll", False),
         "Ohne Kredit": ({"credit": 0.0}, "voll", False)},
+    strategies.GOLD.name: {
+        strategies.GOLD.name: ({}, "voll", False),
+        "Ohne Gold": ({"gold": 0.0}, "voll", False),
+        "Gold immer, auch im Abwärtstrend": ({"gold_trend": False}, "voll", False),
+        "Ohne Leerverkäufe": ({"short_book": 0.0}, "voll", False),
+        "Marktrisiko wie beim Bot (Stufe 2.0)": ({"dial": 2.0, "max_beta": 2.0}, "voll", False)},
 }
 # Each strategy 20 times more, each time with scores that are nudged by 2 % of their usual spread. At the
 # edge of the lists other shares win, and the spread of the results shows how much of them is luck.
@@ -71,9 +77,9 @@ def _worker(job: tuple) -> tuple[pd.DataFrame, np.ndarray | None]:
                         bench=bench, days=bench.index, shape=arr["ac"].shape)
     c = settings.load(s.config)
     ok = np.asarray(arr["ok"]) & (np.asarray(arr["sp500"]) if sp_only else True)
-    score = np.load(p / f"score_{which}.npy")
+    score, rules = np.load(p / f"score_{which}.npy"), replace(c.rules, **change)
     res = simulator.simulate(m, nudged(score, seed[0]) if seed else score, ok, arr["ivol"], start, m.shape[0], c.costs,
-                             replace(c.rules, **change), c.weekday, np.asarray(arr["rf"]))
+                             rules, c.weekday, np.asarray(arr["rf"]), gold_prices=pd.read_pickle(p / "gold.pkl") if rules.gold else None)
     return res.daily, res.weights if name == s.name else None
 
 
@@ -89,6 +95,7 @@ def simulate_all(x, scores: dict[str, np.ndarray], workers: int = 8) -> dict[str
         for k, v in scores.items():
             np.save(p / f"score_{k}.npy", v)
         m.bench.to_pickle(p / "bench.pkl")
+        gold.prices(m.days).to_pickle(p / "gold.pkl")
         jobs = [(folder, start, s, n, *v) for s in strategies.ALL for n, v in (VARIANTS[s.name] | LUCK).items()]
         with ProcessPoolExecutor(min(workers, len(jobs))) as pool:
             got = list(pool.map(_worker, jobs))

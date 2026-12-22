@@ -1,0 +1,25 @@
+# Einstellungen der dritten Strategie „Bot mit Gold“: der normale Bot mit mehr Marktrisiko und mit Gold als zweitem Standbein.
+# Festgelegt am 22.12.2026 an den Jahren 2015 bis 2025, BEVOR ihr letztes Jahr
+# (19.12.2025 bis 18.12.2026) zum ersten Mal gerechnet wurde.
+# Sie hat ein eigenes Übungskonto. Der normale Bot (bot.yaml) bleibt davon unberührt.
+
+# Marktrisiko in ruhigen, steigenden Märkten. Beim normalen Bot sind beide Werte 2.0.
+risk_level: 3.0
+max_market_risk: 3.0
+
+# Gold, nur solange sein Kurs über dem 200-Tage-Durchschnitt liegt. Es wird ganz auf Kredit gekauft.
+gold_risk: 0.06            # so viel Schwankung im Jahr soll Gold zum Konto beitragen, 0 = kein Gold
+max_gold: 1.50             # höchstens dieser Anteil des Kontos
+
+# Aktienauswahl: genau wie beim normalen Bot
+shares_per_side: 25
+min_share_of_picks: 0.30
+max_share_of_picks: 0.50
+max_short: 0.50
+short_risk: 0.08
+etf_lever: 3
+
+trade_weekday: null
+cfd_interest: 0.03
+cost_factor: 1.0
+start_capital: 1000

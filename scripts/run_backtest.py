@@ -1,4 +1,4 @@
-"""Rechnet beide Strategien über alle Jahre nach und speichert das Ergebnis.
+"""Rechnet alle Strategien über alle Jahre nach und speichert das Ergebnis.
 
     python scripts/run_backtest.py                       bis zum letzten Börsentag
     python scripts/run_backtest.py --until 2025-12-18    nur der Entwicklungszeitraum

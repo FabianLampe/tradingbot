@@ -74,7 +74,7 @@ def test_the_morning_run_is_caught_up_until_shortly_before_the_open(bot):
     assert jobs.catch_up(at("2026-12-22 08:40")) == "morning"
     assert jobs.catch_up(at("2026-12-22 09:20")) is None                 # too late for the opening auction
     decide("2026-12-22", "2026-12-22 08:33", strategies.ALL[:1])
-    assert jobs.catch_up(at("2026-12-22 08:50")) == "morning"            # the second strategy is still missing
+    assert jobs.catch_up(at("2026-12-22 08:50")) == "morning"            # the other strategies are still missing
     decide("2026-12-22", "2026-12-22 08:33")
     assert jobs.catch_up(at("2026-12-22 08:50")) is None                 # already done
     settled("2026-12-24")

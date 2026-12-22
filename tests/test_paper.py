@@ -6,13 +6,14 @@ from src.portfolio.builder import Costs, Rules
 from src.runtime import paper
 
 
-def _replay(market, signal, rules, costs, rate, start, stop, db=None):
-    """Let the paper account trade the simulator's plans; returns both equity curves."""
+def _replay(market, signal, rules, costs, rate, start, stop, db=None, au=None):
+    """Let the paper account trade the simulator's plans; returns both equity curves. `au` = prices of gold."""
     score, ok, ivol = signal
     rf = np.full(len(market.days), rate)
     plans = {}
     res = simulator.simulate(market, score, ok, ivol, start, stop, costs, rules, weekday=None, rf=rf,
-                             on_plan=lambda t, p: plans.__setitem__(t, p))
+                             on_plan=lambda t, p: plans.__setitem__(t, p), gold_prices=au)
+    live = simulator.Planner(market, score, ok, ivol, rules, None, au)
     state = paper.State(None, 1000.0)
     ao, ac = market.ao.astype(float), market.ac.astype(float)
     b = market.bench
@@ -22,11 +23,15 @@ def _replay(market, signal, rules, costs, rate, start, stop, db=None):
         want = {market.ids[j]: p.weights[j] * state.equity for j in np.flatnonzero(p.weights)}
         want[paper.CORE] = p.index[0] * state.equity
         want[paper.LEVERED] = p.index[1] / rules.lever * state.equity
+        if au is not None:                       # asked for exactly as the live bot does it
+            want[paper.GOLD] = live.in_gold(t, state.positions.get(paper.GOLD, 0.0) / state.equity) * state.equity
         orders = [{"symbol": s, "value": want.get(s, 0.0) - state.positions.get(s, 0.0), "id": i}
                   for i, s in enumerate(sorted(set(want) | set(state.positions)))]
         orders = [o for o in orders if abs(o["value"]) > 1e-9]
         quotes = {s: paper.Quote(ac[t - 1, j], ao[t, j], ac[t, j], float(market.adv[t, j]))
                   for j, s in enumerate(market.ids)}
+        if au is not None:
+            quotes[paper.GOLD] = paper.Quote(au["ac"].iloc[t - 1], *au[["ao", "ac", "adv"]].iloc[t])
         gone = {s for j, s in enumerate(market.ids) if not np.isfinite(ac[t, j])}
         nights = (market.days[t] - market.days[t - 1]).days if state.day else 0
         index = paper.Quote(b["ac"].iloc[t - 1], b["ao"].iloc[t], b["ac"].iloc[t])

@@ -111,7 +111,7 @@ def test_weekly_trading_uses_the_first_open_day():
 
 def test_settings_file_is_valid_and_wrong_values_are_refused(tmp_path):
     s = settings.load()
-    assert s.rules.names >= 5 and 0 < s.rules.dial <= 2.5
+    assert s.rules.names >= 5 and 0 < s.rules.dial <= 3.0
     bad = tmp_path / "bot.yaml"
     bad.write_text("risk_level: 9", encoding="utf-8")
     with pytest.raises(ValueError):

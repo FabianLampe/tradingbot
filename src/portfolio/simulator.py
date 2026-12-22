@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from src.features.panel import Market, daily_returns
+from src.portfolio import gold
 from src.portfolio.builder import Costs, Plan, Rules, plan
 
 COLUMNS = ["date", "ret", "gross", "net", "traded", "cost", "financing", "long", "short", "core",
@@ -90,8 +91,9 @@ class Planner:
     the live bot both ask this class, so that they cannot drift apart."""
 
     def __init__(self, m: Market, score: np.ndarray, ok: np.ndarray, ivol: np.ndarray,
-                 rules: Rules = Rules(), weekday: int | None = None):
+                 rules: Rules = Rules(), weekday: int | None = None, gold_prices: pd.DataFrame | None = None):
         self.m, self.score, self.ok, self.ivol, self.rules = m, score, ok, ivol, rules
+        self.want_gold = None if gold_prices is None else gold.wanted(gold_prices["ac"], rules).to_numpy()
         self.vol = market_volatility(m.bench) * np.sqrt(252)
         self.trend = above_trend(m.bench)
         self.trade = trade_days(m.days, weekday)
@@ -102,19 +104,29 @@ class Planner:
         return plan(self.score[t], self.ok[t], hold, index_hold, self.past[t - 252:t], self.past_index[t - 252:t],
                     self.ivol[t], self.m.sector, self.m.adv[t], float(self.vol[t]), bool(self.trend[t]), self.rules)
 
+    def in_gold(self, t: int, now: float) -> float:
+        """New part of the account in gold; `now` = the part it has at yesterday's close."""
+        return gold.resize(now, float(self.want_gold[t]), self.rules)
+
 
 def simulate(m: Market, score: np.ndarray, ok: np.ndarray, ivol: np.ndarray, start: int,
              stop: int, costs: Costs = Costs(), rules: Rules = Rules(), weekday: int | None = None,
-             rf: np.ndarray | None = None, on_plan=None) -> Result:
-    """`score` per decision day and company: high = expected to beat its peers."""
+             rf: np.ndarray | None = None, on_plan=None, gold_prices: pd.DataFrame | None = None) -> Result:
+    """`score` per decision day and company: high = expected to beat its peers.
+    `gold_prices` (see gold.prices) only for strategies that hold gold."""
     T, N = m.shape
     rf = money_market(m.days) if rf is None else rf
-    planner = Planner(m, score, ok, ivol, rules, weekday)
+    planner = Planner(m, score, ok, ivol, rules, weekday, gold_prices)
     last_close = pd.DataFrame(m.ac).ffill().to_numpy(np.float64)
     price = np.where(np.isfinite(m.ao), m.ao, last_close).astype(np.float64)      # open, else last price
     b_open, b_close = m.bench["ao"].to_numpy(np.float64), m.bench["ac"].to_numpy(np.float64)
+    if gold_prices is not None:
+        au_close = gold_prices["ac"].ffill().to_numpy(np.float64)
+        au_open = gold_prices["ao"].fillna(gold_prices["ac"].ffill().shift(1)).to_numpy(np.float64)
+        au_cost = costs.one_way(gold_prices["adv"].to_numpy(np.float64))
     dates = m.days
-    hold, x1, x2 = np.zeros(N), 0.0, 0.0                  # values at today's open / equity
+    hold, x1, x2, au = np.zeros(N), 0.0, 0.0, 0.0         # values at today's open / equity; au = gold
+    au_rows = []
     rows, weights = [], np.zeros((stop - start, N), np.float32)
     res = rules.reserve
     risk_now = 0.0
@@ -129,6 +141,8 @@ def simulate(m: Market, score: np.ndarray, ok: np.ndarray, ivol: np.ndarray, sta
             g_ix = b_open[t] / b_close[t - 1]
             # what the bot sees before the open: everything valued at yesterday's close
             eq = 1.0 - (hold[held] * (1 - 1 / gap[held])).sum() - (x1 + x2) * (1 - 1 / g_ix)
+            if au:
+                eq -= au * (1 - au_close[t - 1] / au_open[t])
             p = planner(t, hold / gap / eq, (x1 / g_ix / eq, x2 / g_ix / eq))
             if on_plan is not None:
                 on_plan(t, p)
@@ -140,10 +154,18 @@ def simulate(m: Market, score: np.ndarray, ok: np.ndarray, ivol: np.ndarray, sta
                 traded = float(delta.sum() + dx)
                 cost = float((delta * costs.one_way(m.adv[t])).sum() + dx * costs.index_bps * 1e-4 * costs.spread_mult)
                 hold, x1, x2, risk_now = new, n1, n2, p.info["risk"]
+                if gold_prices is not None:
+                    g_au = au_open[t] / au_close[t - 1]
+                    n_au = planner.in_gold(t, au / g_au / eq) * eq * g_au
+                    traded += abs(n_au - au)
+                    cost += abs(n_au - au) * float(au_cost[t])
+                    au = n_au
         weights[t - start] = hold
         up, dn = hold > 0, hold < 0
         long, short = hold[up].sum(), -hold[dn].sum()
-        credit = max(0.0, (x1 + x2 / rules.lever + long + res * short - 1.0) / (1 - res))
+        # gold is paid with credit, only its margin takes cash away from the rest
+        need = x1 + x2 / rules.lever + long + res * short + (rules.gold_reserve * au if au else 0.0)
+        credit = max(0.0, (need - 1.0) / (1 - res)) + au
         if t + 1 >= T or not np.isfinite(b_open[t + 1]):
             break
         nights = (dates[t + 1] - dates[t]).days / 365.0
@@ -155,15 +177,20 @@ def simulate(m: Market, score: np.ndarray, ok: np.ndarray, ivol: np.ndarray, sta
         ix = b_open[t + 1] / b_open[t] - 1
         pnl = hold * x
         core = (x1 + x2) * ix
-        ret = float(pnl.sum() + core - cost - fin)
-        rows.append((dates[t], ret, long + short + x1 + x2, long - short + x1 + x2, traded, cost, fin,
+        i_au = au_open[t + 1] / au_open[t] - 1 if au else 0.0
+        ret = float(pnl.sum() + core + au * i_au - cost - fin)
+        rows.append((dates[t], ret, long + short + x1 + x2 + au, long - short + x1 + x2 + au, traded, cost, fin,
                      float(pnl[up].sum()), float(pnl[dn].sum()), core, int(up.sum()), int(dn.sum()), long, short,
-                     x1, x2, credit, rules.margin_rate * (credit + short), risk_now))
+                     x1, x2, credit, rules.margin_rate * (credit - au + short) + (rules.gold_margin * au if au else 0.0), risk_now))
+        au_rows.append((au * i_au, au))
         if ret <= -0.95:                                  # account wiped out
             break
         hold = hold * (1 + x) / (1 + ret)
         x1, x2 = x1 * (1 + ix) / (1 + ret), x2 * max(1 + rules.lever * ix, 0.0) / (1 + ret)
+        au = au * (1 + i_au) / (1 + ret)
     d = pd.DataFrame(rows, columns=COLUMNS).set_index("date")
+    if gold_prices is not None:                              # its gain per day and its size after trading
+        d["gold"], d["gold_size"] = np.array(au_rows).reshape(-1, 2).T
     d["equity"] = (1 + d["ret"]).cumprod()
     return Result(d, weights, start)
 

@@ -171,10 +171,11 @@ def portfolio(x, weights: np.ndarray, daily: pd.DataFrame, start: int, rules: Ru
         i = index[k + 1] / index[k] - 1
         plain = daily["x1"].iloc[k] * worth[k] * (1 + i)
         levered = daily["x2"].iloc[k] / rules.lever * worth[k] * max(1 + rules.lever * i, 0.0)
-        rest = pd.DataFrame({"kind": ["ETF", "ETF", "Bargeld"], "value": [plain, levered, worth[k + 1] - d["value"].sum() - plain - levered],
-                             "name": ["S&P-500-ETF", f"S&P-500-ETF mit {rules.lever:.0f}-fachem Hebel", "Bargeld"],
-                             "acts_like": [plain, levered * rules.lever, 0.0]})
-        out.append(pd.concat([d, rest]).assign(date=daily.index[k]))
+        au = (daily["gold_size"] + daily["gold"]).iloc[k] * worth[k] if "gold" in daily else 0.0
+        rest = pd.DataFrame({"kind": ["ETF", "ETF", "Gold", "Bargeld"], "value": [plain, levered, au, worth[k + 1] - d["value"].sum() - plain - levered - au],
+                             "name": ["S&P-500-ETF", f"S&P-500-ETF mit {rules.lever:.0f}-fachem Hebel", "Gold", "Bargeld"],
+                             "acts_like": [plain, levered * rules.lever, au, 0.0]})
+        out.append(pd.concat([d, rest[(rest["kind"] != "Gold") | (rest["value"] != 0)]]).assign(date=daily.index[k]))
     return pd.concat(out, ignore_index=True)
 
 

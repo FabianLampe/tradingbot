@@ -149,8 +149,8 @@ def test_order_names(now, want, text):
 
 
 @pytest.fixture
-def two(world, monkeypatch, tmp_path):
-    """Both accounts with one share each, a ranking that is always ready and plans that are only noted down."""
+def planned(world, monkeypatch, tmp_path):
+    """The first two accounts with one share each, a ranking that is always ready and plans that are only noted down."""
     files, _ = world
     files["A"] = frame([100, 100, 100, 100, 110], [100, 100, 100, 100, 110])
     monkeypatch.setattr(daily, "LIVE", tmp_path)
@@ -162,24 +162,24 @@ def two(world, monkeypatch, tmp_path):
     return decided
 
 
-def test_a_guest_is_booked_but_never_planned(two):
+def test_a_guest_is_booked_but_never_planned(planned):
     paper.place_orders("2026-03-03", [order("A", 500.0)], "vorher", strategies.SONNET.account)
     assert daily.held() == ("A",)                                                      # ordered shares need prices, too
     daily.run(lambda m: None)
-    assert two == ["Bot", "Volles Risiko"] and paper.load_state(strategies.SONNET.account).equity == pytest.approx(1050)
+    assert planned == [s.name for s in strategies.ALL] and paper.load_state(strategies.SONNET.account).equity == pytest.approx(1050)
     assert daily.active() == list(strategies.ALL)                                      # no plan of its own yet
     (daily.LIVE / strategies.SONNET.plan).write_text("{\"trade_day\": \"2026-03-03\"}")
     assert daily.active() == [*strategies.ALL, strategies.SONNET]
 
 
-def test_every_strategy_trades_its_own_account(two):
+def test_every_strategy_trades_its_own_account(planned):
     plans = daily.run(lambda m: None)
-    assert [s.name for s, _ in plans] == two == ["Bot", "Volles Risiko"]
-    assert [paper.load_state(s.account).equity for s in strategies.ALL] == pytest.approx([1010, 1100])      # 10 % on 100 € and on all
+    assert [s.name for s, _ in plans] == planned == ["Bot", "Volles Risiko", "Bot mit Gold"]
+    assert [paper.load_state(s.account).equity for s in strategies.ALL] == pytest.approx([1010, 1100, 1000])      # 10 % on 100 €, on all, on nothing
     assert daily.held() == ("A",)
 
 
-def test_trouble_in_one_account_does_not_stop_the_other(two, monkeypatch):
+def test_trouble_in_one_account_does_not_stop_the_others(planned, monkeypatch):
     settle, told = daily.settle, []
 
     def broken(s, log):
@@ -190,13 +190,13 @@ def test_trouble_in_one_account_does_not_stop_the_other(two, monkeypatch):
     monkeypatch.setattr(daily, "settle", broken)
     with pytest.raises(ValueError, match="kaputt"):                                    # reported, but only at the end
         daily.run(told.append)
-    assert two == ["Volles Risiko"] and any("Bot: ValueError: kaputt" in m for m in told)
+    assert planned == ["Volles Risiko", "Bot mit Gold"] and any("Bot: ValueError: kaputt" in m for m in told)
     assert paper.load_state(strategies.RISK.account).day == "2026-03-06" and paper.load_state(strategies.BOT.account).day is None
 
 
-def test_a_strategy_whose_orders_are_in_the_market_waits(two, monkeypatch):
+def test_a_strategy_whose_orders_are_in_the_market_waits(planned, monkeypatch):
     monkeypatch.setattr(calendar, "last_session", lambda now=None: DAYS[0])             # nothing can be settled yet
     monkeypatch.setattr(calendar, "next_open", lambda now=None: DAYS[2])
     paper.place_orders("2026-03-03", [], "vorher", strategies.RISK.account)             # the second one has no orders
-    assert [s.name for s, _ in daily.run(lambda m: None)] == ["Volles Risiko"]
+    assert [s.name for s, _ in daily.run(lambda m: None)] == ["Volles Risiko", "Bot mit Gold"]
     assert len(paper.open_orders(strategies.BOT.account)) == 1

@@ -6,6 +6,7 @@ minus spread, slippage and overnight interest, exactly as in the simulator.
 
 Values are kept in account currency per position. Shares and ETFs are paid for
 with own cash; short positions are CFDs whose gains and losses are settled daily.
+Gold is bought completely on credit (see src/portfolio/gold.py) and counts among the purchases.
 
 Every strategy has its own account. That is why no function has a default for `path`.
 """
@@ -21,6 +22,7 @@ import numpy as np
 import pandas as pd
 
 from src.portfolio.builder import Costs, Rules
+from src.portfolio.gold import SYMBOL as GOLD
 
 CORE, LEVERED = "INDEX", "INDEX_HEBEL"          # S&P 500 ETF and leveraged ETF
 START_CASH = 1000.0
@@ -134,10 +136,12 @@ def settle_day(state: State, day: str, orders: list[dict], quotes: dict[str, Quo
             pnl["core" if s in (CORE, LEVERED) else "long" if v > 0 else "short"] += d
 
     # 1. the night(s) before: interest on what is held, then the opening gap
-    long = sum(v for s, v in pos.items() if v > 0 and s not in (CORE, LEVERED))
+    au = pos.get(GOLD, 0.0)
+    long = sum(v for s, v in pos.items() if v > 0 and s not in (CORE, LEVERED, GOLD))
     short = -sum(v for v in pos.values() if v < 0)
     c1, c3 = pos.get(CORE, 0.0), pos.get(LEVERED, 0.0)
-    credit = max(0.0, (c1 + c3 + long + rules.reserve * short - equity) / (1 - rules.reserve))
+    need = c1 + c3 + long + rules.reserve * short + (rules.gold_reserve * au if au else 0.0)
+    credit = max(0.0, (need - equity) / (1 - rules.reserve)) + au
     fin = ((rf + costs.fin_long) * credit - (rf - costs.fin_short) * short + costs.etf_fee * c1
            + costs.lever_cost(rules.lever, rf) * rules.lever * c3) * nights / 365.0
     move("prev", "open")

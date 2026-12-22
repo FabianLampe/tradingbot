@@ -27,7 +27,7 @@ from src.features import model_input, news_features, panel
 from src.features.text_encoder import EncodedStore
 from src.german import euro, percent
 from src.model import ranking, table
-from src.portfolio import builder, settings, simulator, strategies
+from src.portfolio import builder, gold, settings, simulator, strategies
 from src.portfolio.backtest import score_of
 from src.portfolio.strategies import Strategy
 from src.runtime import paper
@@ -36,7 +36,7 @@ from src.storage import db
 
 LIVE = config.DATA_DIR / "live"
 SMALLEST = 0.50                                  # orders below 50 cents are not worth sending
-LABEL = {CORE: "S&P-500-ETF", LEVERED: "S&P-500-ETF mit Hebel"}
+LABEL = {CORE: "S&P-500-ETF", LEVERED: "S&P-500-ETF mit Hebel", gold.SYMBOL: gold.NAME}
 
 
 # ---------------------------------------------------------------- prices ----
@@ -267,16 +267,22 @@ def _orders(s: Strategy, x, r: ranking.Ranking, t: int, ranked: pd.DataFrame, tr
             hold[col[sym]] = v / state.equity
     index_hold = (state.positions.get(CORE, 0.0) / state.equity,
                   state.positions.get(LEVERED, 0.0) / state.equity * c.rules.lever)
-    planner = simulator.Planner(m, score, x.ok, x.ivol, c.rules, c.weekday)
+    au = gold.prices(m.days) if c.rules.gold else None
+    planner = simulator.Planner(m, score, x.ok, x.ivol, c.rules, c.weekday, au)
     p = planner(t, hold, index_hold)
     if p.status != "ok":
         raise RuntimeError("zu wenige handelbare Aktien, es fehlen Daten")
     info = {k: float(v) for k, v in p.info.items()}
     want = {m.ids[j]: float(p.weights[j]) * state.equity for j in np.flatnonzero(p.weights)}
     want[CORE], want[LEVERED] = p.index[0] * state.equity, p.index[1] / c.rules.lever * state.equity
+    if au is not None:
+        info["gold"] = planner.in_gold(t, state.positions.get(gold.SYMBOL, 0.0) / state.equity)
+        want[gold.SYMBOL] = info["gold"] * state.equity
     why, fx = _why(c.rules, x, score, t, ranked, info["index_vol"]), eur_usd()
 
     def reason(sym: str, now: float, new: float) -> str:
+        if sym == gold.SYMBOL and au is not None:
+            return gold.why(au["ac"], now / state.equity, new / state.equity, c.rules)
         if sym in LABEL:
             return f"bringt das Marktrisiko des Kontos auf das {info['beta']:.2f}-Fache des S&P 500".replace(".", ",")
         return why(sym, now, new / state.equity)
