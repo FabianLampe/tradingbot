@@ -1,21 +1,22 @@
 """Charts of the dashboard, all in one look, for light and dark mode.
 
-Blue is the bot, grey the comparison. Blue and red mark for/against and gain/loss
+Blue is the bot, grey the S&P 500, every other strategy has its own colour. Blue and red mark for/against and gain/loss
 (readable with red-green colour blindness), always together with a sign or a label.
 """
 from __future__ import annotations
 
 import textwrap
+from collections.abc import Callable
 
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-LIGHT = dict(blue="#257de0", orange="#f47230", aqua="#00b894", red="#ec4647", ink="#191919", soft="#666666",
+LIGHT = dict(blue="#257de0", orange="#f47230", aqua="#00b894", gold="#896a01", red="#ec4647", ink="#191919", soft="#666666",
              grid="#e7e7e7", axis="#c2c2c2", grey="#8a8a8a", surface="#ffffff", mid="#efefef",
              ramp=["#ffffff", "#cce3fd", "#84b9f3", "#338ced", "#1b64be", "#0e3d7e"])
-DARK = dict(blue="#338ced", orange="#e76624", aqua="#00a888", red="#eb6263", ink="#efefef", soft="#9c9c9c",
+DARK = dict(blue="#338ced", orange="#e76624", aqua="#00a888", gold="#92600b", red="#eb6263", ink="#efefef", soft="#9c9c9c",
             grid="#303030", axis="#474747", grey="#8a8a8a", surface="#191919", mid="#383838",
             ramp=["#191919", "#0e3d7e", "#1757ac", "#257de0", "#6aabf1", "#cce3fd"])
 FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif'
@@ -74,8 +75,9 @@ def lines(d: pd.DataFrame, style: dict[str, tuple], height: int = 380, percent: 
 
 
 def bars(names: list[str], values: list[float], hover: list[str], percent: bool = False, unit: str = "",
-         digits: int = 1) -> go.Figure:
-    """Horizontal bars around zero: blue to the right, red to the left."""
+         digits: int = 1, room: float = 0.16) -> go.Figure:
+    """Horizontal bars around zero: blue to the right, red to the left. `room`: space for the numbers beside
+    the bars, as a part of the longest bars. A narrow chart needs more."""
     c = colors()
     v = np.asarray(values, float)
     f = _base(34 * len(names) + 40, showlegend=False)
@@ -85,10 +87,59 @@ def bars(names: list[str], values: list[float], hover: list[str], percent: bool 
               textfont=dict(color=c["ink"]), customdata=hover, hovertemplate="%{customdata}<extra></extra>",
               marker=dict(color=[c["blue"] if x >= 0 else c["red"] for x in v], cornerradius=4))
     lo, hi = min(float(v.min(initial=0)), 0.0), max(float(v.max(initial=0)), 0.0)
-    room = 0.16 * max(hi - lo, 1e-9)                       # space for the numbers beside the bars
+    room *= max(hi - lo, 1e-9)
     f.update_xaxes(range=[lo - room if lo < 0 else 0, hi + room if hi > 0 else 0], showticklabels=False, showline=False)
     f.update_yaxes(autorange="reversed", showgrid=False, tickfont=dict(color=c["ink"]), ticklabelstandoff=6)
     f.add_vline(x=0, line=dict(color=c["axis"], width=1))
+    return f
+
+
+def _mix(a: str, b: str, part: float) -> str:
+    """A colour between two others: `part` of the first, the rest of the second."""
+    x, y = ([int(h[i:i + 2], 16) for i in (1, 3, 5)] for h in (a, b))
+    return "#" + "".join(f"{round(p * part + q * (1 - part)):02x}" for p, q in zip(x, y))
+
+
+def sides(d: pd.DataFrame, text: Callable[[float], str], hover: list[str]) -> go.Figure:
+    """Per row what was lost (red, to the left) and won (blue, to the right), and beside it what remains.
+    `d`: index = names, columns lost, won, rest."""
+    c = colors()
+    f = _base(42 * len(d) + 40, showlegend=False, barmode="overlay")
+    f.update_layout(margin=dict(l=8, r=110, t=30, b=4))
+    for col, side in (("red", "lost"), ("blue", "won")):
+        f.add_bar(y=d.index, x=d[side], orientation="h", width=0.55, marker=dict(color=c[col], cornerradius=4), cliponaxis=False,
+                  text=[text(v) if v else "" for v in d[side]], textposition="outside", textfont=dict(color=c["ink"]),
+                  customdata=hover, hovertemplate="%{customdata}<extra></extra>")
+    lo, hi = float(d["lost"].min()), float(d["won"].max())
+    room = 0.15 * max(hi - lo, 1e-9)                       # space for the numbers beside the bars
+    head = dict(yref="paper", y=1, yanchor="bottom", showarrow=False, font=dict(color=c["soft"]))
+    f.add_annotation(x=0, xanchor="right", xshift=-8, text="verloren", **head)
+    f.add_annotation(x=0, xanchor="left", xshift=8, text="gewonnen", **head)
+    f.add_annotation(xref="paper", x=1, xanchor="right", xshift=102, text="unterm Strich", **head)
+    for name, v in d["rest"].items():
+        f.add_annotation(xref="paper", x=1, xanchor="right", xshift=102, y=name, showarrow=False, text=f"<b>{text(v)}</b>", font=dict(color=c["ink"], size=14))
+    f.update_xaxes(range=[lo - room, hi + room], showticklabels=False, showline=False)
+    f.update_yaxes(autorange="reversed", showgrid=False, tickfont=dict(color=c["ink"]), ticklabelstandoff=6)
+    f.add_vline(x=0, line=dict(color=c["axis"], width=1))
+    return f
+
+
+def matrix(d: pd.DataFrame, text: Callable[[float], str], total: pd.Series | None = None, hover: str = "%{y}, %{x}: %{text}",
+           row: int = 34) -> go.Figure:
+    """A table of gains (blue) and losses (red), stronger colour = larger, with the number in every cell.
+    `total`: the sum of every row, shown without colour."""
+    c = colors()
+    top = float(np.nanmax(np.abs(d.to_numpy(float)))) or 1.0
+    red, blue = (_mix(c[x], c["surface"], 0.62) for x in ("red", "blue"))      # pale enough to read the numbers on it
+    f = _base(row * len(d) + 40, showlegend=False)
+    f.add_heatmap(x=d.columns, y=d.index, z=d, zmin=-top, zmax=top, xgap=2, ygap=2, showscale=False,
+                  colorscale=[[0, red], [0.5, c["mid"]], [1, blue]], text=d.map(text), texttemplate="%{text}",
+                  textfont=dict(color=c["ink"], size=13), hovertemplate=hover + "<extra></extra>")
+    if total is not None:
+        f.add_scatter(x=["Zusammen"] * len(d), y=d.index, mode="text", text=[f"<b>{text(v)}</b>" for v in total],
+                      textfont=dict(color=c["ink"], size=14), hoverinfo="skip", cliponaxis=False)
+    f.update_xaxes(type="category", side="top", showline=False, ticks="", tickfont=dict(color=c["ink"]), range=[-0.5, len(d.columns) - 0.5 + (total is not None)])
+    f.update_yaxes(type="category", range=[len(d) - 0.5, -0.5], showgrid=False, ticks="", tickfont=dict(color=c["ink"]), ticklabelstandoff=6)
     return f
 
 

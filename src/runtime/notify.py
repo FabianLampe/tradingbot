@@ -7,12 +7,11 @@ import pandas as pd
 import requests
 
 import config  # noqa: F401  (loads .env)
+from src.explain import losses
 from src.german import euro, percent
 from src.portfolio.strategies import Strategy
 from src.runtime import paper
-from src.runtime.paper import CORE, LEVERED
-
-LABEL = {CORE: "S&P-500-ETF", LEVERED: "S&P-500-ETF mit Hebel"}
+from src.runtime.daily import LABEL
 
 
 def configured() -> bool:
@@ -51,8 +50,10 @@ def account_text(s: Strategy) -> str:
         return f"{s.name}: Das Übungskonto hat noch keinen abgerechneten Tag."
     r = a.iloc[-1]
     start = a["equity"].iloc[0] / (1 + a["ret"].iloc[0])
+    today = losses.settled(s.account).iloc[-1]
+    parts = [("Käufe", losses.LONG), ("Leerverkäufe", losses.SHORT), ("Gold", losses.METAL), ("Index", losses.INDEX)]
+    won = [f"{name} {euro(today[part], True)}" for name, part in parts if part in today]
     return "\n".join([
         f"{s.name} am {pd.Timestamp(r['day']):%d.%m.%Y}: {euro(r['equity'])} ({percent(r['ret'])} heute)",
         f"Seit Start {percent(r['equity'] / start - 1)}, S&P 500 {percent(r['benchmark'] - 1)}",
-        f"Heute: Käufe {euro(r['pnl_long'], True)}, Leerverkäufe {euro(r['pnl_short'], True)}, "
-        f"Index {euro(r['pnl_core'], True)}, Kosten {euro(-(r['cost'] + r['financing']), True)}"])
+        "Heute: " + ", ".join([*won, f"Kosten {euro(-(r['cost'] + r['financing']), True)}"])])
