@@ -5,8 +5,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from src.data import insiders, news_archive, news_live, sec_events
 from src.features import news_features, text_rules
 from src.features.text_rules import labels, rule_bits, target_move
+from src.storage import db
 
 
 @pytest.mark.parametrize("title, move, label", [
@@ -33,3 +35,87 @@ def test_a_cut_target_is_bad_news_even_if_the_language_model_likes_it():
 
 def test_every_rule_has_a_german_label():
     assert set(text_rules.PATTERNS) == set(text_rules.LABELS_DE)
+
+
+def test_the_retailer_target_is_not_a_price_target():
+    titles = pd.Series(["Target raises wages for store workers", "Target cuts prices", "Citi raises price target on Target to $150", "Target cuts prices"])
+    bits = rule_bits(titles, pd.Series(["TGT", "TGT", "TGT", "KR"]))
+    assert [labels(b) for b in bits] == [[], [], ["Kursziel erhöht"], ["Kursziel gesenkt"]]       # only headlines about TGT are treated differently
+
+
+# ---------------------------------------------------- collecting news every day ----
+
+def headlines(*rows) -> pd.DataFrame:
+    """(company, title, time) as they come from the feed."""
+    d = pd.DataFrame(rows, columns=["symbol", "title", "known_at"])
+    return d.assign(known_at=pd.to_datetime(d["known_at"], utc=True), link="", publisher="x.com")
+
+
+@pytest.fixture
+def archive(monkeypatch, tmp_path):
+    monkeypatch.setattr(news_archive, "ARCHIVE", tmp_path / "archive.parquet")
+    monkeypatch.setattr(news_live, "LIVE", tmp_path / "live.parquet")
+    d = headlines(("A", "An old headline", "2026-11-01 12:00")).assign(key=1, date_only=False, source="old", n_tags=np.int16(1), flags=np.int32(0))
+    db.save(d[[*news_archive.COLUMNS, "n_tags", "flags"]], news_archive.ARCHIVE)
+    return lambda: pd.read_parquet(news_archive.ARCHIVE)
+
+
+def test_a_repeated_headline_is_news_again_after_five_days(archive):
+    title = "Company A raises its dividend"
+    for at, new in (("2026-12-01 12:00", 1), ("2026-12-01 12:00", 0), ("2026-12-04 12:00", 0), ("2026-12-08 12:00", 1)):
+        assert news_live.store(headlines(("A", title, at))) == new
+    assert len(archive()) == 3 and len(pd.read_parquet(news_live.LIVE)) == 2
+
+
+def test_companies_of_one_article_are_counted_across_the_runs_of_a_day(archive):
+    news_live.store(headlines(("A", "Ten stocks to watch", "2026-12-01 12:00"), ("B", "Ten stocks to watch", "2026-12-01 12:00")))
+    news_live.store(headlines(("C", "Ten stocks to watch", "2026-12-01 12:00")))                  # found by a later run
+    d = archive()
+    assert d.loc[d["title"] == "Ten stocks to watch", "n_tags"].tolist() == [3, 3, 3]
+
+
+def test_a_blocked_sec_is_not_taken_for_no_news(monkeypatch):
+    def refused():
+        raise news_live.requests.HTTPError("403")
+    monkeypatch.setattr(news_live.time, "sleep", lambda s: None)
+    monkeypatch.setattr(news_live.requests, "get", lambda *a, **k: SimpleNamespace(status_code=403, text="", raise_for_status=refused))
+    with pytest.raises(news_live.requests.HTTPError):
+        news_live._current_filers("8-K", pd.Timestamp.now(tz="UTC"))
+
+
+def test_the_time_of_a_report_is_read_as_utc(monkeypatch, tmp_path):
+    monkeypatch.setattr(sec_events, "CIK_FILE", tmp_path / "cik.csv")
+    db.save(pd.DataFrame([["A", "1"]], columns=["symbol", "cik"]), sec_events.CIK_FILE)
+    stamps = ["2026-12-01T12:30:05.000Z", "2099-01-01T00:00:00.000Z"]
+    page = {"form": ["8-K", "8-K"], "items": ["2.02,9.01", "8.01"], "accessionNumber": ["0-1", "0-2"], "acceptanceDateTime": stamps, "primaryDocument": ["a", "b"]}
+    monkeypatch.setattr(sec_events, "_filings", lambda *a: iter([page]))
+    d = sec_events.fetch_recent(["A"], pd.Timestamp("2026-11-30")).set_index("item")["known_at"]
+    assert d["2.02"] == pd.Timestamp("2026-12-01 12:30:05", tz="UTC")                              # 7:30 in New York, before the decision
+    assert d["8.01"] <= pd.Timestamp.now(tz="UTC")                                                # never in the future
+
+
+def test_an_unreadable_insider_report_is_fetched_again(monkeypatch, tmp_path):
+    for name in ("TABLE", "READ", "CIK_FILE"):
+        monkeypatch.setattr(insiders, name, tmp_path / f"{name}.x")
+    row = {"cik": "0000000001", "filed": pd.Timestamp("2026-12-01"), "owner": "9", "role": "officer", "code": "P", "shares": 1.0, "value": 1.0}
+    insiders.save(pd.DataFrame([row | {"accession_no": "old"}]))
+    pd.DataFrame({"cik": ["0000000001"]}).to_csv(insiders.CIK_FILE, index=False)
+    index = {pd.Timestamp("2026-12-01"): "a/bad.txt", pd.Timestamp("2026-12-02"): "a/good.txt"}
+    monkeypatch.setattr(insiders, "_daily_index", lambda day, ciks: [("0000000001", index[day])] if day in index else [])
+    monkeypatch.setattr(insiders.time, "sleep", lambda s: None)
+    monkeypatch.setattr(insiders, "parse_form4", lambda text, acc, day: [row | {"filed": day, "accession_no": acc}])
+    broken, asked = {"bad"}, []
+
+    class Http:
+        headers: dict = {}
+
+        def get(self, url, timeout):
+            asked.append(url.rsplit("/", 1)[1])
+            return SimpleNamespace(status_code=503 if any(b in url for b in broken) else 200, text="")
+
+    monkeypatch.setattr(insiders.requests, "Session", Http)
+    assert insiders.update(pd.Timestamp("2026-12-03"), log=None) == 1 and set(insiders.load()["accession_no"]) == {"old", "good"}
+    broken.clear()
+    asked.clear()
+    assert insiders.update(pd.Timestamp("2026-12-03"), log=None) == 1 and set(insiders.load()["accession_no"]) == {"old", "good", "bad"}
+    assert asked == ["bad.txt"]                                                                   # the others are not read twice

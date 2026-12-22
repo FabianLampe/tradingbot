@@ -11,34 +11,21 @@ from fractions import Fraction
 import numpy as np
 import pandas as pd
 
-import config
 from src import machine
 from src.data import fundamentals, prices
 from src.features.panel import Market, lag
 
-SPLITS = config.DATA_DIR / "raw" / "defeatbeta" / "data" / "US" / "stock_split_events.parquet"
-
 
 def split_events() -> pd.DataFrame:
     """All known splits [symbol, report_date, factor]; factor 10 = ten new shares for one."""
-    parts = []
-    if SPLITS.exists():
-        d = pd.read_parquet(SPLITS)
-        two = d["split_factor"].astype(str).str.split(":", n=1, expand=True)
-        k = pd.to_numeric(two[0], errors="coerce") / pd.to_numeric(two[1], errors="coerce")
-        parts.append(pd.DataFrame({"symbol": d["symbol"], "report_date": pd.to_datetime(d["report_date"]), "factor": k}))
+    d = prices.archived_splits()
     if prices.LIVE_SPLITS.exists():
-        d = pd.read_csv(prices.LIVE_SPLITS, parse_dates=["report_date"], keep_default_na=False)
-        d = d.rename(columns={"split_factor": "factor"})
-        if parts:                                       # the archive already has it (dates may differ by a day)
-            old = parts[0][parts[0]["report_date"] >= d["report_date"].min() - pd.Timedelta(days=7)]
-            near = d.reset_index().merge(old, on="symbol", suffixes=("", "_old"))
-            near = near[(near["report_date"] - near["report_date_old"]).abs() <= pd.Timedelta(days=5)]
-            d = d[~d.index.isin(near["index"])]
-        parts.append(d[["symbol", "report_date", "factor"]])
-    if not parts:
-        return pd.DataFrame(columns=["symbol", "report_date", "factor"])
-    d = pd.concat(parts, ignore_index=True)
+        live = pd.read_csv(prices.LIVE_SPLITS, parse_dates=["report_date"], keep_default_na=False)
+        live = live.rename(columns={"split_factor": "factor"})
+        old = d[d["report_date"] >= live["report_date"].min() - pd.Timedelta(days=7)]
+        near = live.reset_index().merge(old, on="symbol", suffixes=("", "_old"))      # the archive has it already
+        near = near[(near["report_date"] - near["report_date_old"]).abs() <= pd.Timedelta(days=5)]
+        d = pd.concat([d, live.loc[~live.index.isin(near["index"]), ["symbol", "report_date", "factor"]]], ignore_index=True)
     return d[np.isfinite(d["factor"]) & (d["factor"] > 0)]
 
 

@@ -87,6 +87,33 @@ def test_leveraged_etf_moves_three_times_as_much():
     assert s.positions[paper.LEVERED] == pytest.approx(515)
 
 
+def test_the_gain_of_a_trade_is_measured_by_the_money_put_in(tmp_path):
+    db, flat, free = tmp_path / "p.sqlite", paper.Quote(1, 1, 1), Costs(spread_mult=0, index_bps=0)
+    state = paper.State(None, 1000.0)
+    for day, value, open_, close in (("2024-01-02", 100, 10, 20), ("2024-01-03", 0, 20, 20), ("2024-01-04", 50, 20, 20), ("2024-01-05", -30, 20, 20)):
+        q = {"A": paper.Quote(state.positions and 20 or 10, open_, close, 1e9)}
+        orders = [{"id": 0, "symbol": "A", "value": float(value)}] if value else []
+        state, row, fills = paper.settle_day(state, day, orders, q, flat, 0.0, 0, free, Rules())
+        paper.book(state, row, fills, db)
+    t = paper.table("trades", db)
+    # 100 at the open doubled on the first day, 50 were added, selling a part changes nothing
+    assert t["invested"].tolist() == [150] and t["pnl"].iloc[0] == pytest.approx(100)
+
+
+def test_turning_from_long_to_short_starts_a_new_trade(tmp_path):
+    db, q, free = tmp_path / "p.sqlite", {"A": paper.Quote(10, 10, 10, 1e9)}, Costs(spread_mult=0)
+    state = paper.State(None, 1000.0)
+    for day, value in (("2024-01-02", 100.0), ("2024-01-03", -160.0)):
+        state, row, fills = paper.settle_day(state, day, [{"id": 0, "symbol": "A", "value": value}], q, paper.Quote(1, 1, 1), 0.0, 0, free, Rules())
+        paper.book(state, row, fills, db)
+    assert paper.table("trades", db)[["side", "invested"]].values.tolist() == [["kauf", 100.0], ["leer", 60.0]]
+
+
+def test_the_plan_is_a_part_of_the_real_starting_capital(tmp_path):
+    paper.place_orders("2024-01-02", [{"symbol": "A", "action": "Kaufen", "value": 500.0}], "jetzt", tmp_path / "p.sqlite")
+    assert paper.planned(tmp_path / "p.sqlite", 5000.0) == {"A": 0.1}
+
+
 def test_orders_and_trades_survive_a_restart(tmp_path):
     db = tmp_path / "p.sqlite"
     paper.place_orders("2024-01-02", [{"symbol": "A", "action": "Kaufen", "value": 100.0}], "jetzt", db)

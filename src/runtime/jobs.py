@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
+import threading
 import traceback
 import warnings as py_warnings
 from contextlib import contextmanager
@@ -21,6 +23,7 @@ from src.runtime import daily, notify, paper
 LOG = config.JOURNAL_DIR / "bot.log"
 LOCK = config.JOURNAL_DIR / "run.lock"
 SCHEDULER = config.JOURNAL_DIR / "scheduler.lock"
+SCRIPTS = config.PROJECT_ROOT / "scripts"
 
 
 def log(msg: str) -> None:
@@ -71,6 +74,32 @@ def _guarded(name: str, job) -> bool:
             traceback.print_exc(file=f)
         notify.send(f"⚠️ {name} fehlgeschlagen: {e}")
         return False
+
+
+def start(script: str, name: str, minutes: int) -> bool:
+    """Run a job as a program of its own; True if all went well.
+
+    A run needs up to 15 GB of memory, and Windows gets all of it back only when the program ends. Besides, a crash
+    cannot take the scheduler with it, and changes to the code count from the next run on.
+    """
+    hidden = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+    with subprocess.Popen([sys.executable, "-X", "utf8", str(SCRIPTS / script)], cwd=config.PROJECT_ROOT, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", **hidden) as p:
+        late = threading.Event()
+        clock = threading.Timer(minutes * 60, lambda: (late.set(), p.kill()))
+        clock.start()
+        try:
+            for line in p.stdout:                       # the job writes the log itself, this is only for the window
+                print(line, end="", flush=True)
+            code = p.wait()
+        finally:
+            clock.cancel()
+            p.kill()
+    if code not in (0, 1) or late.is_set():             # 1: the job has reported its failure itself
+        text = f"nach {minutes} Minuten abgebrochen" if late.is_set() else f"abgestürzt (Code {code})"
+        log(f"{name} {text}")
+        notify.send(f"⚠️ {name} {text}")
+    return code == 0
 
 
 def morning(update: bool = True, comments: bool = True) -> bool:
@@ -125,7 +154,8 @@ def catch_up(now: pd.Timestamp | None = None) -> str | None:
         day, orders = paper.load_state(s.account).day, paper.open_orders(s.account)
         return day < last if day else len(orders) > 0 and orders["trade_day"].min() <= last
 
-    return "evening" if any(p is None or behind(s) for s, p in plans.items()) else None
+    unplanned = any(p is None or p["trade_day"] <= last for p in plans.values())
+    return "evening" if unplanned or any(behind(s) for s in strategies.ALL) else None
 
 
 def main(job, description: str) -> None:

@@ -10,11 +10,43 @@ For news we use one file per ticker per year to keep partitions small.
 """
 from __future__ import annotations
 
+import os
+import time
 from pathlib import Path
 
 import pandas as pd
 
 from config import NEWS_DIR, PRICES_DIR
+
+
+# ---------- safe writing ----------
+
+def swap(tmp: Path, path: Path) -> None:
+    """Put a finished file in the place of the old one. Whoever reads finds a complete file at any time, even after
+    a power cut. Windows refuses while the dashboard is reading the old one, so it is tried a few times."""
+    for wait in (0, 0.2, 1, 3, 10):
+        time.sleep(wait)
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            continue
+    raise PermissionError(f"{path} is locked by another program")
+
+
+def save(d: pd.DataFrame, path: Path, index: bool = False, compression: str = "zstd") -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    if path.suffix == ".csv":
+        d.to_csv(tmp, index=index)
+    else:
+        d.to_parquet(tmp, index=index, compression=compression)
+    swap(tmp, path)
+
+
+def save_text(text: str, path: Path) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    swap(tmp, path)
 
 
 # ---------- prices ----------
@@ -31,7 +63,7 @@ def price_path(symbol: str) -> Path:
 def write_prices(symbol: str, df: pd.DataFrame) -> Path:
     """Persist OHLCV history for a symbol. Overwrites existing file."""
     path = price_path(symbol)
-    df.to_parquet(path, index=True)
+    save(df, path, index=True, compression="snappy")
     return path
 
 

@@ -50,6 +50,7 @@ No account or API key is needed. Optional settings (phone messages, language mod
 | `streamlit run app/dashboard.py` | dashboard on http://localhost:8501: today's orders, the account, and what your money would have become since 2015, with or without a monthly savings plan: profit, portfolio, and every trade with its reasons |
 | `python scripts/run_premarket.py` | morning run by hand: orders of both accounts for the next opening |
 | `python scripts/run_daily.py` | evening run by hand: settles the day at real prices |
+| `python scripts/run_weekly.py` | weekly run by hand: new ticker symbols and companies |
 | `python -m app.telegram_bot` | answers questions on Telegram |
 | `python -m pytest` | tests |
 

@@ -1,4 +1,6 @@
 """The evening booking with invented price files: gaps, halts, splits, missed days."""
+from types import SimpleNamespace
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -86,6 +88,43 @@ def test_a_vanished_company_is_paid_out(world, monkeypatch):
     s = paper.load_state(db)
     assert "G" not in s.positions and s.equity == pytest.approx(1000)
     assert paper.table("trades", db)["closed"].notna().all()
+
+
+def test_an_order_waits_for_a_price_that_comes_late(world, monkeypatch):
+    files, db = world
+    files["L"], day = frame([100], [100], DAYS[:1]), DAYS[1]
+    paper.place_orders("2026-03-03", [order("L", 200.0)], "vorher", db)
+    monkeypatch.setattr(calendar, "last_session", lambda now=None: day)
+    told = []
+    monkeypatch.setattr(daily, "_still_coming", lambda d: True)                       # first evening run
+    assert daily.settle(strategies.BOT, told.append) == 0 and "fehlen noch für L" in told[0]
+    assert len(paper.open_orders(db)) == 1
+    files["L"] = frame([100, 110], [100, 121], DAYS[:2])
+    assert daily.settle(strategies.BOT, told.append) == 1
+    assert paper.load_state(db).equity == pytest.approx(1022)
+
+
+def test_the_second_evening_run_waits_no_longer(world, monkeypatch):
+    files, db = world
+    files["L"] = frame([100], [100], DAYS[:1])
+    paper.place_orders("2026-03-03", [order("L", 200.0)], "vorher", db)
+    monkeypatch.setattr(calendar, "last_session", lambda now=None: DAYS[1])
+    assert daily.settle(strategies.BOT, lambda m: None) == 1                          # that day is long over
+    assert paper.table("orders", db)["status"].tolist() == ["nicht ausgeführt"]
+    at = pd.Timestamp.now(tz=calendar.NY)
+    today = at.tz_localize(None).normalize()
+    assert daily._still_coming(today) == (at.hour * 60 + at.minute < 17 * 60 + 45) and daily._still_coming(today + pd.Timedelta(days=1))
+
+
+def test_a_held_share_without_a_last_price_is_not_sold(world):
+    _, db = world
+    paper.place_orders("2026-03-03", [order(s, 10.0) for s in ("A", "B", "C", "D")], "vorher", db)
+    close, ok = np.full((12, 5), 10.0), np.ones((12, 5), bool)
+    ok[11, :], close[10, 1:] = False, np.nan          # A: price is there, not chosen; B, C, D, E: last price missing
+    ok[4:, 2] = False                                 # C has been gone for longer than a week
+    x = SimpleNamespace(m=SimpleNamespace(ids=["A", "B", "C", "D", "E"], ac=close), ok=ok)
+    daily._bridge_gaps(x, 11, lambda m: None)
+    assert ok[11].tolist() == [False, True, False, True, False]                       # E belongs to nobody
 
 
 def test_orders_in_the_market_are_never_replaced(world):

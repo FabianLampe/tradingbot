@@ -28,7 +28,7 @@ def read_state() -> dict:
 
 
 def write_state(**done: str) -> None:
-    STATE.write_text(json.dumps(read_state() | done), encoding="utf-8")
+    db.save_text(json.dumps(read_state() | done), STATE)
 
 
 def activity() -> pd.DataFrame:
@@ -75,7 +75,7 @@ def update_macro(log=print) -> None:
     d = macro.fetch_panel()
     if d.empty or "m_us3m" not in d:
         raise RuntimeError("kein Geldmarktzins")
-    d.to_parquet(config.MACRO_DIR / "fred_panel.parquet")
+    db.save(d, config.MACRO_DIR / "fred_panel.parquet", index=True)
     log(f"  Geldmarktzins: {number(d['m_us3m'].dropna().iloc[-1], 2)} %")
 
 

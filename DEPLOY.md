@@ -15,6 +15,7 @@
 - Damit der Bot nach jedem Neustart von selbst läuft: Windows-Taste + R, `shell:startup` eingeben und dort eine Verknüpfung zu `start.bat` ablegen.
 - Bekommt eine Firma ein neues Börsenkürzel oder kommt sie neu an die Börse, trägt der Wochenlauf das selbst nach, auch im Übungskonto. Neue Firmen kommen dazu, sobald sie zu den 2.000 meistgehandelten gehören und Quartalszahlen gemeldet haben.
 - Es läuft immer nur ein Zeitplaner und nur ein Lauf auf einmal. `start.bat` aus Versehen doppelt zu starten schadet also nicht.
+- Jeder Lauf ist ein eigenes Programm. Er braucht bis zu 15 GB Arbeitsspeicher und gibt danach alles wieder frei. Hängt ein Lauf, bricht ihn der Zeitplaner nach 70 Minuten ab (Wochenlauf: 5 Stunden).
 
 ### Zwei Strategien, zwei Übungskonten
 

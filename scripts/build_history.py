@@ -28,9 +28,11 @@ import requests  # noqa: E402
 
 import config  # noqa: E402
 from src import machine  # noqa: E402
-from src.data import (fundamentals, insiders, listings, names, news_archive, news_live, prices, refresh,  # noqa: E402
+from src.data import (fundamentals, insiders, listings, names, news_archive, prices, refresh,  # noqa: E402
                       sec_events, universe, us_universe)
 from src.features.text_encoder import encode_missing  # noqa: E402
+from src.runtime import jobs  # noqa: E402
+from src.storage import db  # noqa: E402
 
 RAW = config.DATA_DIR / "raw"
 MEMBERS = config.CONFIG_DIR / "sp500_history.csv.gz"          # github.com/fja05680/sp500 (MIT), state of August 2026
@@ -176,7 +178,8 @@ def download_headlines() -> None:
 def build(online: bool) -> None:
     if not universe.PIT_FILE.exists():
         universe.PIT_FILE.parent.mkdir(parents=True, exist_ok=True)
-        pd.read_csv(MEMBERS).to_csv(universe.PIT_FILE, index=False)
+        db.save(pd.read_csv(MEMBERS), universe.PIT_FILE)
+    prices.import_splits()
     if online:
         say("Kurse der heutigen S&P-500-Aktien und ETFs von Yahoo")
         prices.refresh(universe.symbols() + universe.etf_symbols())
@@ -224,7 +227,11 @@ def main() -> None:
     machine.stay_in_background()
     if not a.nur_bauen:
         download()
-    build(online=not a.nur_bauen)
+    try:
+        with jobs.alone():                             # the bot must not read or write the same files meanwhile
+            build(online=not a.nur_bauen)
+    except jobs.Busy as e:
+        sys.exit(f"Abgebrochen: {e}. Bitte noch einmal starten, wenn er fertig ist.")
 
 
 if __name__ == "__main__":

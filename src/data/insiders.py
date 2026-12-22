@@ -8,7 +8,6 @@ Only the filing date counts here: a report is used from the next trading day on.
 from __future__ import annotations
 
 import io
-import os
 import re
 import time
 import xml.etree.ElementTree as ET
@@ -22,6 +21,7 @@ import requests
 
 import config
 from src.data.sec_events import CIK_FILE, USER_AGENT
+from src.storage import db
 
 ARCHIVE = config.DATA_DIR / "raw" / "sec_form345"
 TABLE = config.DATA_DIR / "news" / "insiders.parquet"
@@ -95,16 +95,8 @@ def save(d: pd.DataFrame) -> pd.DataFrame:
     d = (d.dropna(subset=["filed", "shares"]).drop_duplicates(["accession_no", "code"])
          .sort_values("filed").reset_index(drop=True)[COLUMNS])
     TABLE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = TABLE.with_suffix(".tmp")
-    d.to_parquet(tmp, index=False, compression="zstd")
-    for wait in (0, 1, 3, 10):              # another process may be reading the file
-        time.sleep(wait)
-        try:
-            os.replace(tmp, TABLE)
-            return d
-        except PermissionError:
-            continue
-    raise PermissionError(f"{TABLE} is locked by another program")
+    db.save(d, TABLE)
+    return d
 
 
 def load() -> pd.DataFrame:
@@ -169,9 +161,10 @@ def parse_form4(text: str, accession: str, filed: pd.Timestamp) -> list[dict]:
 
 
 def update(until: pd.Timestamp | None = None, max_days: int = 120, log=print) -> int:
-    """Fetch all reports filed since the last stored day (below 10 requests per second)."""
+    """Fetch all reports filed since the last stored day (below 10 requests per second).
+    The three days before are looked through again: some reports may have been unreadable at first."""
     table = load()
-    last = table["filed"].max()
+    last = table["filed"].max() - 3 * pd.offsets.BDay()
     until = pd.Timestamp(until or pd.Timestamp.now()).normalize()
     days = pd.bdate_range(max(last, until - pd.Timedelta(days=max_days)), until)
     ciks = set(pd.read_csv(CIK_FILE, dtype=str)["cik"])
@@ -209,7 +202,7 @@ def update(until: pd.Timestamp | None = None, max_days: int = 120, log=print) ->
             table = save(pd.concat([table, pd.DataFrame(rows)], ignore_index=True))
             added += len(rows)
         old += [Path(p).stem for p in paths if Path(p).stem not in failed]
-        READ.write_text("\n".join(old[-8000:]))
+        db.save_text("\n".join(old[-20_000:]), READ)
         if log:
             log(f"  Insider {day:%d.%m.%Y}: {len(paths)} neue Meldungen, {len(rows)} Käufe/Verkäufe"
                 + (f", {len(failed)} nicht lesbar" if failed else ""))

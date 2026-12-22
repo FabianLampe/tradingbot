@@ -25,6 +25,7 @@ import requests
 
 import config
 from src.data import sec_events
+from src.storage import db
 
 ZIP = config.DATA_DIR / "raw" / "sec_facts" / "companyfacts.zip"
 TABLE = config.META_DIR / "fundamentals.parquet"
@@ -155,8 +156,16 @@ def build(ciks: pd.DataFrame, workers: int = 10, path: Path = ZIP) -> pd.DataFra
     with ProcessPoolExecutor(workers) as pool:
         rows = [r for part in pool.map(_parse_part, jobs) for r in part]
     d = _finish(rows, ciks)
-    d.to_parquet(TABLE, index=False, compression="zstd")
+    if TABLE.exists():                      # keep what was filed after the archive was made
+        old = load()
+        d = _first_published(d, old[(old["filed"] > d["filed"].max()) & old["symbol"].isin(ciks["symbol"])])
+    db.save(d, TABLE)
     return d
+
+
+def _first_published(old: pd.DataFrame, new: pd.DataFrame) -> pd.DataFrame:
+    both = pd.concat([old, new], ignore_index=True)
+    return both.sort_values(["symbol", "item", "end", "filed"]).drop_duplicates(["symbol", "item", "end"])
 
 
 def load() -> pd.DataFrame:
@@ -180,9 +189,7 @@ def update(symbols: list[str], ciks: pd.DataFrame, pause: float = 0.15) -> int:
                 time.sleep(pause)
     if not rows:
         return 0
-    new = _finish(rows, first)
     old = load()
-    both = pd.concat([old, new], ignore_index=True)               # first published figure wins
-    both = both.sort_values(["symbol", "item", "end", "filed"]).drop_duplicates(["symbol", "item", "end"])
-    both.to_parquet(TABLE, index=False, compression="zstd")
+    both = _first_published(old, _finish(rows, first))
+    db.save(both, TABLE)
     return len(both) - len(old)

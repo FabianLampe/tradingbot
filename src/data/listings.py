@@ -7,7 +7,6 @@ their shares, and would never hear of new ones.
 """
 from __future__ import annotations
 
-import os
 import time
 
 import numpy as np
@@ -20,23 +19,15 @@ from src.runtime import paper
 from src.storage import db
 
 # files with a column "symbol", and what makes a row unique
-TABLES = {news_archive.ARCHIVE: ["symbol", "key", "known_at"], news_live.LIVE: ["symbol", "key"],
-          sec_events.EVENTS: ["symbol", "accession_no", "item"], fundamentals.TABLE: ["symbol", "item", "end"]}
+TABLES = {news_archive.ARCHIVE: ["symbol", "key", "known_at"], news_live.LIVE: ["symbol", "key", "known_at"],
+          sec_events.EVENTS: ["symbol", "accession_no", "item"], fundamentals.TABLE: ["symbol", "item", "end"],
+          prices.SPLITS: ["symbol", "report_date"]}
 LISTS = {sec_events.CIK_FILE: ["symbol", "cik"], prices.LIVE_SPLITS: ["symbol", "report_date"]}
 SHARE = r"[A-Z]{1,5}(?:-[A-Z])?"                  # no warrants, units or preferred shares
 
 
 def _csv(path) -> pd.DataFrame:
     return pd.read_csv(path, dtype=str, keep_default_na=False)
-
-
-def _replace(d: pd.DataFrame, path) -> None:
-    tmp = path.with_suffix(".tmp")
-    if path.suffix == ".csv":
-        d.to_csv(tmp, index=False)
-    else:
-        d.to_parquet(tmp, index=False, compression="zstd")
-    os.replace(tmp, path)
 
 
 def _numbers() -> dict[str, list[str]]:
@@ -73,7 +64,7 @@ def new_tickers(listed: pd.DataFrame, live: list[str], load=prices.download_batc
 def _hand_over(old: str, new: str, day: pd.Timestamp, d: pd.DataFrame) -> pd.DataFrame:
     """Ticker table: until `day` the ticker of `old` meant the share that is now called `new`."""
     d = d.assign(symbol=d["symbol"].replace({old: new}))
-    own = (d["ticker"] == old) & (d["symbol"] == new) & (d["until"] == "")
+    own = (d["ticker"] == old) & (d["symbol"] == new) & d["until"].isin(["", str(day.date())])      # the day: repeated run
     if own.any():
         d.loc[own, "until"] = str(day.date())
     else:
@@ -89,7 +80,8 @@ def rename(moves: dict[str, str]) -> None:
     """Call companies by another name in every file, the paper accounts included.
 
     A new name may be in use already only if it stands for the same company; then the two become one.
-    The register comes last: after an interruption the next run finds the same moves and finishes them.
+    The register comes last and the old price files go only after it: if the computer is switched off in
+    between, the next run finds the same moves and finishes them.
     """
     if not moves:
         return
@@ -102,22 +94,23 @@ def rename(moves: dict[str, str]) -> None:
         hit = d["symbol"].isin(moves)
         if hit.any():
             d["symbol"] = d["symbol"].where(~hit, d["symbol"].map(moves))
-            _replace(d[~(d["symbol"].isin(moves.values()) & d.duplicated(key))], path)
+            db.save(d[~(d["symbol"].isin(moves.values()) & d.duplicated(key))], path)
     table = _csv(universe.TICKERS)
     for old, new in paper.in_order(moves):
         if db.price_path(old).exists():
             f = db.read_prices(old)
             table = _hand_over(old, new, f.index[-1], table)
-            if db.price_path(new).exists():
+            if db.price_path(new).exists() and new not in moves:       # otherwise it belongs to the one who leaves
                 other = db.read_prices(new)
                 f = other if len(other) >= len(f) and other.index[-1] >= f.index[-1] else f
             db.write_prices(new, f)
-            db.price_path(old).unlink()
-    _replace(table, universe.TICKERS)
+    db.save(table, universe.TICKERS)
     reg = _csv(us_universe.REGISTRY)
     stays, new = ~reg["symbol"].isin(moves), reg["symbol"].map(moves)
     reg = pd.concat([reg[stays], reg[~stays].assign(symbol=new[~stays])]).drop_duplicates("symbol")
-    _replace(reg.sort_values("symbol"), us_universe.REGISTRY)
+    db.save(reg.sort_values("symbol"), us_universe.REGISTRY)
+    for old in set(moves) - set(moves.values()):
+        db.price_path(old).unlink(missing_ok=True)
 
 
 def _make_room(tickers: list[str]) -> None:
@@ -161,7 +154,7 @@ def follow_numbers(listed: pd.DataFrame, live: list[str], log=print) -> dict[str
         d = _csv(sec_events.CIK_FILE)
         first = pd.DataFrame({"symbol": list(found), "cik": list(found.values()), "valid_from": "", "valid_to": "", "joint": ""})
         d = pd.concat([first, d]).sort_values("symbol", kind="stable")                # today's number comes first
-        _replace(d, sec_events.CIK_FILE)
+        db.save(d, sec_events.CIK_FILE)
         _reports(list(found), pd.Timestamp.now() - pd.Timedelta(days=370))
         log("  Neue SEC-Nummern: " + ", ".join(found))
     return found
@@ -232,10 +225,10 @@ def admit_newcomers(listed: pd.DataFrame, activity: pd.DataFrame, live: list[str
     prices.download_and_cache(new)
     old = _csv(sec_events.CIK_FILE)
     first = pd.DataFrame({"symbol": new, "cik": [r["cik"] for r in rows], "valid_from": "", "valid_to": "", "joint": ""})
-    _replace(pd.concat([first, old]).drop_duplicates(["symbol", "cik"]).sort_values("symbol", kind="stable"), sec_events.CIK_FILE)
+    db.save(pd.concat([first, old]).drop_duplicates(["symbol", "cik"]).sort_values("symbol", kind="stable"), sec_events.CIK_FILE)
     _reports(new, pd.Timestamp("2011-01-01"))
     reg = _csv(us_universe.REGISTRY)
-    _replace(pd.concat([reg[~reg["symbol"].isin(new)], pd.DataFrame(rows)[reg.columns]]).sort_values("symbol"), us_universe.REGISTRY)
+    db.save(pd.concat([reg[~reg["symbol"].isin(new)], pd.DataFrame(rows)[reg.columns]]).sort_values("symbol"), us_universe.REGISTRY)
     log(f"  Neu aufgenommen: {len(new)} Firmen ({', '.join(new[:12])}{' …' if len(new) > 12 else ''})")
     return new
 

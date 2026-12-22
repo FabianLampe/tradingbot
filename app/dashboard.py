@@ -736,8 +736,8 @@ def page_review() -> None:
     d = {"Käufe": long, SHORT: short, "ab der Hälfte des Kontos": big}.get(side, t)
     d = d[(d["symbol"] == sym) if sym else (d["main"] == main) if main != "alle" else slice(None)]
     if sym:
-        from src.runtime.daily import _history
-        q = _history(sym)
+        from src.runtime.daily import history
+        q = history(sym)
         if q is not None:
             near = q["ac"][(q.index >= a - pd.Timedelta(days=60)) & (q.index < b + pd.Timedelta(days=60))]
             charts.show(charts.trades(near, d), "share")
@@ -820,10 +820,10 @@ def page_learned() -> None:
 def shadow(ki: pd.DataFrame) -> pd.DataFrame:
     """What happened after the language model's marks (it never influenced an order)."""
     from src.data import calendar
-    from src.runtime.daily import _history
+    from src.runtime.daily import history
     rows = []
     for r in ki.itertuples():
-        h = _history(r.symbol)
+        h = history(r.symbol)
         if h is None:
             continue
         k = h.index.searchsorted(pd.Timestamp(r.day))

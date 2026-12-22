@@ -9,6 +9,7 @@ import requests
 import config
 from src.data import us_universe
 from src.data.sec_events import USER_AGENT
+from src.storage import db
 
 TABLE = config.META_DIR / "names.csv"
 URL = "https://www.sec.gov/files/company_tickers.json"
@@ -36,7 +37,7 @@ def update() -> int:
     d["symbol"] = d["symbol"].str.upper().str.replace(".", "-", regex=False)
     d["cik"] = d["cik"].astype(str).str.zfill(10)
     d = d.drop_duplicates("symbol")
-    d.to_csv(TABLE, index=False)
+    db.save(d, TABLE)
     return len(d)
 
 

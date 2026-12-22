@@ -1,4 +1,5 @@
 """What runs when: no two runs at once, nothing missed after the computer was off."""
+import importlib.util
 import json
 
 import pandas as pd
@@ -77,6 +78,7 @@ def test_the_morning_run_is_caught_up_until_shortly_before_the_open(bot):
     decide("2026-12-22", "2026-12-22 08:33")
     assert jobs.catch_up(at("2026-12-22 08:50")) is None                 # already done
     settled("2026-12-24")
+    decide("2026-12-28", "2026-12-24 17:00")
     assert jobs.catch_up(at("2026-12-26 08:40")) is None                 # Saturday, Thursday is settled
 
 
@@ -89,9 +91,38 @@ def test_the_evening_run_is_caught_up_until_the_day_is_settled(bot):
     settled("2026-12-22", strategies.ALL[:1])
     assert jobs.catch_up(at("2026-12-23 07:00")) == "evening"            # one account is still open
     settled("2026-12-22")
+    assert jobs.catch_up(at("2026-12-22 18:00")) == "evening"            # settled, but the new plans are missing
+    decide("2026-12-23", "2026-12-22 17:00")
     assert jobs.catch_up(at("2026-12-23 07:00")) is None
 
 
 def test_a_strategy_without_a_plan_gets_one_at_once(bot):
     decide("2026-12-22", "2026-12-22 08:33", strategies.ALL[:1])
     assert jobs.catch_up(at("2026-12-22 12:00")) == "evening"
+
+
+@pytest.mark.parametrize("code, ok, told", [("print('läuft')", True, []), ("raise SystemExit(1)", False, []),
+                                            ("import os; os._exit(7)", False, ["abgestürzt (Code 7)"]),
+                                            ("import time; time.sleep(60)", False, ["Minuten abgebrochen"])])
+def test_every_run_is_a_program_of_its_own(bot, monkeypatch, tmp_path, capsys, code, ok, told):
+    monkeypatch.setattr(jobs, "SCRIPTS", tmp_path)
+    (tmp_path / "x.py").write_text(code, encoding="utf-8")
+    assert jobs.start("x.py", "Abendlauf", 0.03 if "sleep" in code else 1) is ok
+    assert len(bot) == len(told) and all(t in m for t, m in zip(told, bot))        # code 1: the job has reported it itself
+    assert ("läuft" in capsys.readouterr().out) is ok
+
+
+@pytest.mark.parametrize("missed, works, ran", [
+    (["evening", "morning", None], True, ["evening", "morning"]),                   # the evening run ended after 08:30
+    (["evening", "evening"], True, ["evening"]),                                    # a price is still missing: later
+    (["evening", "morning"], False, ["evening"]), ([None], True, [])])
+def test_the_scheduler_makes_up_for_everything_missed(bot, monkeypatch, missed, works, ran):
+    spec = importlib.util.spec_from_file_location("scheduler_under_test", jobs.SCRIPTS / "scheduler.py")
+    scheduler = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(scheduler)
+    started, queue = [], iter(missed)
+    monkeypatch.setattr(jobs, "catch_up", lambda: next(queue))
+    monkeypatch.setattr(scheduler, "run", lambda what: started.append(what) or works)
+    scheduler.catch_up()
+    assert started == ran
+    assert all((jobs.SCRIPTS / script).exists() for script, _, _ in scheduler.RUNS.values())

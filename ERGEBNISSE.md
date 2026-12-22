@@ -133,6 +133,16 @@ Nach dem einmaligen Test sind fünf Fehler in den Daten aufgefallen. Sie wurden 
 4. **Verwechselte und fehlende Firmen.** Börsenkürzel werden weitergegeben: GOLD gehörte Barrick, PARA war Paramount. Rund 1.150 Firmen fehlten ganz, einige trugen Kurse, Berichte und Nachrichten verschiedener Firmen. Jetzt prüft der Bot jede Kursreihe daran, ob sie sich an den Berichtstagen ihrer eigenen Firma bewegt.
 5. **Doppelt gezählte Firmen.** Nach einem Wechsel des Börsenkürzels stand dieselbe Aktie unter altem und neuem Namen in der Liste, bei fünf Firmen. Jetzt zählt jede Firma genau einmal, und der Wochenlauf übernimmt neue Kürzel von selbst.
 
+## Fehler im täglichen Betrieb
+
+Bei der zweiten Prüfung am 22. Dezember 2026 fielen rund 20 Fehler auf, die den täglichen Lauf betreffen. An der Rückrechnung und an den Regeln ändern sie nichts. Alle wurden behoben, bevor das erste Konto abgerechnet wurde. Die wichtigsten:
+
+- **SEC-Berichte kamen zu spät an.** Der Bot las ihre Uhrzeit als New Yorker Zeit, sie steht aber in Weltzeit. Jedes dritte Quartalsergebnis hätte er erst einen Tag später benutzt.
+- **Fehlende Kurse.** Lieferte Yahoo einen Kurs zu spät, verfiel die Order, und eine gehaltene Aktie wäre verkauft worden. Jetzt wartet der Bot.
+- **Wiederholte Schlagzeilen** zählten im Alltag anders als in der Rückrechnung.
+- **Abgebrochene Läufe** konnten halb geschriebene Dateien hinterlassen oder wurden nicht nachgeholt.
+- **Speicher.** Der Zeitplaner hielt nach jedem Lauf bis zu 9 GB fest. Jetzt läuft jeder Lauf als eigenes Programm und gibt alles wieder frei.
+
 ## Grenzen
 
 - **Größere Verluste sind möglich.** 2015 bis 2026 gab es keine lange Krise. Seit 1951 gerechnet verlor allein der Index-Teil auf Stufe 2,0 zeitweise 51 %, auf Stufe 1,0 waren es 34 %.

@@ -105,7 +105,7 @@ def test_a_ticker_that_passes_from_one_company_to_the_next(world, monkeypatch):
 
 def test_an_earlier_owner_never_overwrites_another_one(world):
     reg = listings._csv(us_universe.REGISTRY)
-    listings._replace(pd.concat([reg, reg.tail(1).assign(symbol="NEWT.OLD", cik="8")]), us_universe.REGISTRY)
+    db.save(pd.concat([reg, reg.tail(1).assign(symbol="NEWT.OLD", cik="8")]), us_universe.REGISTRY)
     listings._make_room(["NEWT", "UNKNOWN"])
     assert us_universe.registry()["cik"].to_dict() == {"KEEP": "2", "NEWT.OLD": "8", "NEWT.OLD.OLD": "9", "OLDT": "1"}
 
@@ -113,12 +113,32 @@ def test_an_earlier_owner_never_overwrites_another_one(world):
 def test_a_share_listed_under_both_tickers_becomes_one(world):
     reg = listings._csv(us_universe.REGISTRY)
     reg.loc[reg["symbol"] == "NEWT", ["cik", "source"]] = ["1", "yahoo"]
-    listings._replace(reg, us_universe.REGISTRY)
+    db.save(reg, us_universe.REGISTRY)
     db.write_prices("NEWT", series(1))
     listings.rename({"OLDT": "NEWT"})
     assert us_universe.registry().index.tolist() == ["KEEP", "NEWT"] and len(db.read_prices("NEWT")) == 80
     listings.rename({"OLDT": "NEWT"})                                            # repeated after an interruption
     assert us_universe.registry().index.tolist() == ["KEEP", "NEWT"]
+
+
+def test_a_change_of_ticker_survives_a_power_cut(world, monkeypatch):
+    then, save = db.read_prices("OLDT"), db.save
+
+    def power_cut(d, path, **kw):
+        if path == us_universe.REGISTRY:
+            raise OSError("Strom weg")
+        save(d, path, **kw)
+
+    monkeypatch.setattr(db, "save", power_cut)
+    with pytest.raises(OSError):
+        listings.rename({"OLDT": "FRESH"})
+    monkeypatch.setattr(db, "save", save)
+    assert "OLDT" in us_universe.registry().index and db.price_path("OLDT").exists()          # the next run finds it again
+    tickers = listings._csv(universe.TICKERS)
+    listings.rename({"OLDT": "FRESH"})
+    assert "FRESH" in us_universe.registry().index and not db.price_path("OLDT").exists()
+    pd.testing.assert_frame_equal(db.read_prices("FRESH"), then, check_freq=False)
+    pd.testing.assert_frame_equal(listings._csv(universe.TICKERS), tickers)                   # nothing is noted twice
 
 
 def test_a_new_number_is_taken_over_unless_the_ticker_went_to_somebody_else(world):
@@ -134,7 +154,7 @@ def test_every_paper_account_follows_a_rebuilt_register(world):
     before = us_universe.registry()
     for s in strategies.ALL:
         paper.place_orders("2026-11-23", [{"symbol": "OLDT", "action": "Kaufen", "value": 20.0}], "2026-11-20T22:00", s.account)
-    listings._replace(listings._csv(us_universe.REGISTRY).replace({"symbol": {"OLDT": "FRESH"}}), us_universe.REGISTRY)
+    db.save(listings._csv(us_universe.REGISTRY).replace({"symbol": {"OLDT": "FRESH"}}), us_universe.REGISTRY)
     listings.follow_account(before, log=lambda m: None)
     assert [paper.open_orders(s.account)["symbol"].tolist() for s in strategies.ALL] == [["FRESH"], ["FRESH"]]
 

@@ -9,7 +9,6 @@ through the model as historical news did in the test.
 """
 from __future__ import annotations
 
-import os
 import re
 import time
 import xml.etree.ElementTree as ET
@@ -23,6 +22,7 @@ import config
 from src.data import news_archive, sec_events
 from src.features.text_encoder import normalise, text_keys
 from src.german import number
+from src.storage import db
 
 FEED = "https://feeds.finance.yahoo.com/rss/2.0/headline"
 LIVE = config.NEWS_DIR / "live.parquet"
@@ -71,15 +71,11 @@ def store(rows: pd.DataFrame) -> int:
     d = rows.assign(key=text_keys(rows["title"]), date_only=False, source="live",
                     fetched_at=pd.Timestamp.now(tz="UTC"))
     old = pd.read_parquet(LIVE) if LIVE.exists() else d.iloc[:0]
-    known = set(zip(old["symbol"], old["key"]))
-    d = d[[(s, k) not in known for s, k in zip(d["symbol"], d["key"])]].drop_duplicates(["symbol", "key"])
+    d = news_archive.only_new(d, old)
     if d.empty:
         return 0
     cols = news_archive.COLUMNS + ["link", "fetched_at"]
-    both = pd.concat([old[cols], d[cols]], ignore_index=True) if len(old) else d[cols]
-    tmp = LIVE.with_suffix(".tmp")
-    both.to_parquet(tmp, index=False, compression="zstd")
-    os.replace(tmp, LIVE)
+    db.save(pd.concat([old[cols], d[cols]], ignore_index=True) if len(old) else d[cols], LIVE)
     news_archive.append(d[news_archive.COLUMNS])
     return len(d)
 
@@ -101,12 +97,19 @@ def _index_filers(day: pd.Timestamp, forms: tuple[str, ...]) -> set[str]:
 
 
 def _current_filers(form: str, since: pd.Timestamp, pages: int = 12) -> set[str]:
-    """CIKs in the SEC's list of filings that just came in, back to `since`."""
+    """CIKs in the SEC's list of filings that just came in, back to `since`. This list always exists. No answer
+    therefore means that the SEC is out of reach or has blocked us, which must not pass as "nothing new"."""
     out: set[str] = set()
     for p in range(pages):
-        r = requests.get(CURRENT, headers=sec_events.USER_AGENT, timeout=30,
-                         params={"action": "getcurrent", "type": form, "owner": "include", "count": 100,
-                                 "start": 100 * p, "output": "atom"})
+        for wait in (0, 2, 10):
+            time.sleep(wait)
+            r = requests.get(CURRENT, headers=sec_events.USER_AGENT, timeout=30,
+                             params={"action": "getcurrent", "type": form, "owner": "include", "count": 100,
+                                     "start": 100 * p, "output": "atom"})
+            if r.status_code == 200:
+                break
+        if p == 0:
+            r.raise_for_status()
         if r.status_code != 200:
             break
         entries = re.findall(r"<title>[^<]*\((\d{10})\)[^<]*</title>.*?<updated>([^<]+)</updated>", r.text, re.S)
@@ -138,7 +141,8 @@ def update_filings(log=print) -> int:
     last = ev["known_at"].max()
     ciks = pd.read_csv(sec_events.CIK_FILE, dtype=str, keep_default_na=False).drop_duplicates("symbol")
     todo = ciks.loc[ciks["cik"].isin(recent_filers(("8-K",), last - pd.Timedelta(days=1))), "symbol"].tolist()
-    new = sec_events.fetch_recent(todo, last - pd.Timedelta(days=1))
+    # sent on a Friday evening, shown on Monday: the time in a report can be older than the last one stored
+    new = sec_events.fetch_recent(todo, last - pd.Timedelta(days=5))
     n = len(sec_events.append_live(new)) - len(ev) if len(new) else 0
     if log:
         log(f"  SEC-Meldungen: {len(todo)} Firmen geprüft, {n} neue Einträge")

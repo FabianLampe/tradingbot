@@ -38,6 +38,7 @@ PATTERNS: dict[str, str] = {
 _MONEY = r"(?:[a-z]{1,3})?[$€£]\s?"
 _NUMBER = r"[0-9][0-9,]*(?:\.[0-9]+)?"
 _ABOUT_TARGET = r"price target|target price|price objective|\bpt\b"
+_CLEAR_TARGET = _ABOUT_TARGET + r"|\btarget (?:to|at|of|from) [$€£]"      # "Target raises wages" is about the shop
 _MOVES = [rf"{_MONEY}(?P<new>{_NUMBER})\s*[(,]?\s*(?:from|vs\.?)\s*{_MONEY}(?P<old>{_NUMBER})",
           rf"\bfrom\s*{_MONEY}(?P<old>{_NUMBER})\s*to\s*{_MONEY}(?P<new>{_NUMBER})"]
 
@@ -70,8 +71,9 @@ def target_move(titles) -> np.ndarray:
     return out
 
 
-def rule_bits(titles: pd.Series) -> np.ndarray:
-    """Bit k is set if rule k matches. Each distinct title is examined once."""
+def rule_bits(titles: pd.Series, symbols: pd.Series | None = None) -> np.ndarray:
+    """Bit k is set if rule k matches. Each distinct title is examined once.
+    With the companies the titles are about, the retailer Target is not taken for a price target."""
     import pyarrow as pa
     import pyarrow.compute as pc
     codes, uniq = pd.factorize(titles, use_na_sentinel=False)
@@ -94,7 +96,12 @@ def rule_bits(titles: pd.Series) -> np.ndarray:
     known = np.isfinite(move)                        # the figures decide, whatever the verb says
     all_bits[known] = (all_bits[known] & ~(up | down)) | np.where(
         move[known] > 0, up, np.where(move[known] < 0, down, 0)).astype(np.int32)
-    return all_bits[codes]
+    out = all_bits[codes]
+    if symbols is not None:
+        shop = np.flatnonzero(np.asarray(symbols) == "TGT")
+        vague = ~pd.Series(titles).iloc[shop].astype(str).str.contains(_CLEAR_TARGET, case=False).to_numpy(bool)
+        out[shop[vague]] &= ~(up | down)
+    return out
 
 
 def unpack(bits: np.ndarray) -> np.ndarray:

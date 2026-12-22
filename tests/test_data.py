@@ -1,11 +1,14 @@
 import dataclasses
+import json
+import zipfile
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from src.data import calendar, price_archive, prices
-from src.features import panel
+from src.data import calendar, fundamentals, price_archive, prices
+from src.features import fundamental_features, panel
+from src.storage import db
 
 
 def ny(stamp: str) -> pd.Timestamp:
@@ -110,3 +113,76 @@ def test_a_share_with_a_broken_history_is_not_traded_for_a_year(market, monkeypa
     assert not u[301:301 + 252, 5].any()
     assert u[600:, 5].any() and u[301:553, 6].any()
 
+
+
+# ------------------------------------------------------------ files on disk ----
+
+@pytest.fixture
+def splits(monkeypatch, tmp_path):
+    for name in ("SPLITS", "RAW_SPLITS", "LIVE_SPLITS"):
+        monkeypatch.setattr(prices, name, tmp_path / getattr(prices, name).name)
+    monkeypatch.setattr(db, "PRICES_DIR", tmp_path)
+    pd.DataFrame([["OLD", "2020-08-31", "4:1"], ["OLD", "2026-12-21", "1:50"]], columns=["symbol", "report_date", "split_factor"]).to_parquet(prices.RAW_SPLITS)
+    return tmp_path
+
+
+def test_the_splits_do_not_need_the_raw_archive(splits):
+    prices.import_splits()
+    prices.RAW_SPLITS.unlink()                                                   # data/ was copied without data/raw
+    assert fundamental_features.split_events()["factor"].tolist() == [4.0, 0.02]
+    prices.SPLITS.unlink()
+    with pytest.raises(FileNotFoundError, match="splits.parquet"):                # never silently without them
+        fundamental_features.split_events()
+
+
+def test_splits_of_companies_new_to_the_bot_are_kept(splits, monkeypatch):
+    """Their whole history is loaded, so the splits come from there. What the archive has already is not counted twice."""
+    f, day = _frame(["2026-12-21", "2026-12-22"], [10, 10]), pd.Timestamp
+
+    def download(symbols, start=None, splits=None, **kw):
+        if start is None:
+            splits += [("NEW", day("2019-05-01"), 2.0), ("OLD", day("2020-08-31"), 4.0), ("OLD", day("2026-12-22"), 3.0)]
+        return {s: f for s in symbols}
+
+    monkeypatch.setattr(prices, "download_batch", download)
+    assert prices.download_and_cache(["NEW", "OLD"], start="2026-12-01") == ["NEW", "OLD"]
+    d = fundamental_features.split_events()
+    assert d[d["symbol"] == "NEW"]["factor"].tolist() == [2.0]
+    assert d[d["symbol"] == "OLD"]["factor"].tolist() == [4.0, 0.02]              # 21 and 22 December are one and the same event
+
+
+def test_a_file_is_replaced_as_a_whole_or_not_at_all(tmp_path, monkeypatch):
+    path, old = tmp_path / "t.parquet", pd.DataFrame({"a": [1]})
+    db.save(old, path)
+    monkeypatch.setattr(db.time, "sleep", lambda s: None)
+    replace, tries = db.os.replace, []
+
+    def busy(a, b):                                                              # Windows: the dashboard is reading the file
+        tries.append(1)
+        if len(tries) < 3:
+            raise PermissionError
+        replace(a, b)
+
+    monkeypatch.setattr(db.os, "replace", busy)
+    db.save(old * 2, path)
+    assert pd.read_parquet(path)["a"].tolist() == [2] and len(tries) == 3
+    monkeypatch.setattr(pd.DataFrame, "to_parquet", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    with pytest.raises(OSError):
+        db.save(old * 3, path)
+    monkeypatch.undo()
+    assert pd.read_parquet(path)["a"].tolist() == [2]
+
+
+def test_a_rebuild_keeps_accounts_filed_after_the_archive(monkeypatch, tmp_path):
+    fact = {"end": "2026-09-30", "filed": "2026-11-01", "val": 5.0, "form": "10-Q", "fy": 2026, "fp": "Q3", "accn": "x"}
+    with zipfile.ZipFile(tmp_path / "facts.zip", "w") as z:
+        z.writestr("CIK0000000001.json", json.dumps({"facts": {"us-gaap": {"Assets": {"units": {"USD": [fact]}}}}}))
+    monkeypatch.setattr(fundamentals, "TABLE", tmp_path / "f.parquet")
+    rows = [["A", "assets", "2026-09-30", "2026-12-20", 6.0], ["A", "assets", "2026-12-15", "2026-12-20", 7.0], ["B", "assets", "2026-12-15", "2026-12-20", 8.0],
+            ["GONE", "assets", "2026-12-15", "2026-12-20", 9.0]]
+    old = pd.DataFrame(rows, columns=["symbol", "item", "end", "filed", "value"])
+    db.save(old.assign(end=pd.to_datetime(old["end"]), filed=pd.to_datetime(old["filed"])), fundamentals.TABLE)
+    ciks = pd.DataFrame([["A", "0000000001"], ["B", "0000000002"]], columns=["symbol", "cik"]).assign(valid_from="", valid_to="", joint="")
+    d = fundamentals.build(ciks, workers=1, path=tmp_path / "facts.zip")
+    own = d[d["item"] == "assets"].sort_values(["symbol", "end"])
+    assert own[["symbol", "value"]].values.tolist() == [["A", 5.0], ["A", 7.0], ["B", 8.0]]       # the first published figure counts

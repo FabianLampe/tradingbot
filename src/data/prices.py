@@ -13,13 +13,15 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 
-from config import DEFAULT_HISTORY_YEARS, META_DIR
+from config import DATA_DIR, DEFAULT_HISTORY_YEARS, META_DIR
 from src.data import calendar
 from src.storage import db
 
 logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 _COLS = ["open", "high", "low", "close", "adj_close", "volume"]
 _PRICE_COLS = ["open", "high", "low", "close"]
+RAW_SPLITS = DATA_DIR / "raw" / "defeatbeta" / "data" / "US" / "stock_split_events.parquet"
+SPLITS = META_DIR / "splits.parquet"            # the splits of that archive; data/raw is not needed to run the bot
 LIVE_SPLITS = META_DIR / "live_splits.csv"      # splits seen after the archive was downloaded
 
 
@@ -147,14 +149,37 @@ def download_and_cache(symbols: list[str], start: str | None = None) -> list[str
         db.write_prices(sym, df)
         ok.append(sym)
     if reload_full:
-        for sym, df in download_batch(reload_full).items():
+        all_time: list[tuple] = []
+        for sym, df in download_batch(reload_full, splits=all_time).items():
             if db.price_path(sym).exists():
                 df = never_shorter(db.read_prices(sym), df)
             db.write_prices(sym, df)
             ok.append(sym)
+        known = archived_splits()
+        have, end = set(known["symbol"]), known["report_date"].max()
+        splits += [x for x in all_time if x[0] not in have or x[1] > end]
     if start is not None:
         _remember_splits(splits)
     return ok
+
+
+def import_splits() -> pd.DataFrame:
+    """Keep the splits of the archive [symbol, report_date, factor]; factor 10 = ten new shares for one."""
+    d = pd.read_parquet(RAW_SPLITS)
+    two = d["split_factor"].astype(str).str.split(":", n=1, expand=True)
+    k = pd.to_numeric(two[0], errors="coerce") / pd.to_numeric(two[1], errors="coerce")
+    d = pd.DataFrame({"symbol": d["symbol"], "report_date": pd.to_datetime(d["report_date"]), "factor": k})
+    db.save(d, SPLITS)
+    return d
+
+
+def archived_splits() -> pd.DataFrame:
+    if SPLITS.exists():
+        return pd.read_parquet(SPLITS)
+    if RAW_SPLITS.exists():
+        return import_splits()
+    # Without them every company with a split would get a wrong market value, and nobody would notice.
+    raise FileNotFoundError(f"{SPLITS} fehlt. Bitte den Ordner data/ vollständig kopieren (ohne data/raw).")
 
 
 def _remember_splits(rows: list[tuple]) -> None:
@@ -164,7 +189,7 @@ def _remember_splits(rows: list[tuple]) -> None:
     d = pd.DataFrame(rows, columns=["symbol", "report_date", "split_factor"])
     if LIVE_SPLITS.exists():
         d = pd.concat([pd.read_csv(LIVE_SPLITS, parse_dates=["report_date"], keep_default_na=False), d])
-    d.drop_duplicates(["symbol", "report_date"], keep="last").sort_values("report_date").to_csv(LIVE_SPLITS, index=False)
+    d.drop_duplicates(["symbol", "report_date"], keep="last").sort_values("report_date").pipe(db.save, LIVE_SPLITS)
 
 
 def refresh(symbols: list[str], days: int = 40) -> list[str]:

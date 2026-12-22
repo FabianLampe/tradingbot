@@ -156,11 +156,13 @@ def settle_day(state: State, day: str, orders: list[dict], quotes: dict[str, Quo
         bps = costs.index_bps * 1e-4 * costs.spread_mult if s in (CORE, LEVERED) \
             else float(costs.one_way(np.array([quotes[s].adv]))[0])
         cost = abs(value) * bps
-        new = pos.get(s, 0.0) + value
-        pos[s] = 0.0 if abs(new) < 0.01 else new
+        old = pos.get(s, 0.0)
+        new = 0.0 if abs(old + value) < 0.01 else old + value
+        pos[s] = new
         total_cost += cost
         price = o.get("ref_price")
         fills.append({**o, "status": "ausgeführt", "fill_value": value, "cost": cost,
+                      "put_in": max(abs(new) - (abs(old) if old * new > 0 else 0.0), 0.0),
                       "fill_price": price * ratio(s, "prev", "open") if price else None})
     equity -= total_cost
     # 3. from the open to the close
@@ -196,16 +198,17 @@ def book(state: State, row: dict, fills: list[dict], path: Path) -> None:
             side = "kauf" if (now or (done.get(s) or {}).get("value", 0)) > 0 else "leer"
             t = opened.get(s)
             cost = (done.get(s) or {}).get("cost") or 0.0
+            put_in = (done.get(s) or {}).get("put_in") or 0.0              # what was paid for it at the opening price
             gain = row["moves"].get(s, 0.0) - cost
             if t and now and (t["side"] == "kauf") != (now > 0):          # turned from long to short
                 c.execute("UPDATE trades SET closed = ?, pnl = pnl + ? WHERE id = ?", (row["day"], gain, t["id"]))
                 t, gain = None, 0.0
             if t is None and now:
                 c.execute("INSERT INTO trades (symbol, side, opened, invested, pnl, reason) VALUES (?,?,?,?,?,?)",
-                          (s, side, row["day"], abs(now), gain, (done.get(s) or {}).get("reason", "")))
+                          (s, side, row["day"], put_in or abs(now), gain, (done.get(s) or {}).get("reason", "")))
             elif t is not None:
-                c.execute("UPDATE trades SET pnl = pnl + ?, invested = MAX(invested, ?), closed = ? WHERE id = ?",
-                          (gain, abs(now), None if now else row["day"], t["id"]))
+                c.execute("UPDATE trades SET pnl = pnl + ?, invested = invested + ?, closed = ? WHERE id = ?",
+                          (gain, put_in, None if now else row["day"], t["id"]))
 
 
 def open_orders(path: Path) -> pd.DataFrame:
@@ -213,9 +216,9 @@ def open_orders(path: Path) -> pd.DataFrame:
         return pd.read_sql_query("SELECT * FROM orders WHERE status = 'offen' ORDER BY ABS(value) DESC", c)
 
 
-def planned(path: Path) -> dict[str, float]:
+def planned(path: Path, start_capital: float = START_CASH) -> dict[str, float]:
     """Part of the account in every position once the open orders are filled."""
-    s = load_state(path)
+    s = load_state(path, start_capital)
     value = dict(s.positions)
     for o in open_orders(path).itertuples():
         value[o.symbol] = value.get(o.symbol, 0.0) + o.value

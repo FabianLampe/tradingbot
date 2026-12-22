@@ -18,7 +18,6 @@ Result: data/news/archive.parquet, one row per (article, company)
 """
 from __future__ import annotations
 
-import os
 import re
 
 import numpy as np
@@ -28,10 +27,12 @@ import config
 from src.data import universe, us_universe
 from src.features.text_encoder import normalise, text_keys
 from src.features.text_rules import rule_bits
+from src.storage import db
 
 RAW = config.DATA_DIR / "raw"
 ARCHIVE = config.NEWS_DIR / "archive.parquet"
 COLUMNS = ["key", "symbol", "known_at", "date_only", "title", "publisher", "source"]
+AGAIN = pd.Timedelta(days=5)          # the same headline about the same company within this time is no news
 
 
 def _map_symbols(sym: pd.Series, dates: pd.Series, wanted: set[str]) -> pd.Series:
@@ -119,47 +120,55 @@ def build(wanted: list[str] | None = None) -> pd.DataFrame:
     df = df.assign(_day=day).sort_values(["known_at", "date_only"])
     df = df.drop_duplicates(["key", "symbol", "_day"], keep="first")
     df["n_tags"] = df.groupby(["key", "_day"])["symbol"].transform("nunique").astype(np.int16)
-    # The same headline about the same company again within 5 days is no news.
     df = df.sort_values(["symbol", "key", "known_at"])
     gap = df.groupby(["symbol", "key"], sort=False)["known_at"].diff()
-    df = df[gap.isna() | (gap > pd.Timedelta(days=5))]
+    df = df[gap.isna() | (gap > AGAIN)]
     df = df.drop(columns="_day").sort_values("known_at").reset_index(drop=True)
-    df["flags"] = rule_bits(df["title"])
-    df.to_parquet(ARCHIVE, index=False, compression="zstd")
+    df["flags"] = rule_bits(df["title"], df["symbol"])
+    db.save(df, ARCHIVE)
     return df
+
+
+def only_new(d: pd.DataFrame, old: pd.DataFrame) -> pd.DataFrame:
+    """Rows of `d` that are news for their company, given the stored rows `old`."""
+    last = old[old["key"].isin(d["key"])].groupby(["symbol", "key"])["known_at"].max().to_dict()
+    seen = pd.to_datetime(pd.Series([last.get(k) for k in zip(d["symbol"], d["key"])], index=d.index, dtype=object), utc=True)
+    gap = d["known_at"] - seen
+    return d[gap.isna() | (gap > AGAIN)].sort_values("known_at", kind="stable").drop_duplicates(["symbol", "key"])
+
+
+def _count_tags(old: pd.DataFrame, new: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+    """Companies per article and day, as build() counts them: an article found in the evening for 30 companies
+    and in the morning for one more is about 31. Returns the numbers for the stored rows of these articles and for `new`."""
+    again = old[old["known_at"] >= new["known_at"].min().floor("D")]
+    again = again[again["key"].isin(new["key"])]
+    both = pd.concat([again[["key", "symbol", "known_at"]], new[["key", "symbol", "known_at"]]], keys=["old", "new"])
+    n = both.groupby(["key", both["known_at"].dt.floor("D")])["symbol"].transform("nunique").astype(np.int16)
+    return (n.loc["old"] if len(again) else pd.Series(dtype=np.int16)), n.loc["new"]
 
 
 def append(rows: pd.DataFrame) -> int:
     """Add freshly collected headlines without rebuilding the whole archive."""
     old = load()
-    d = rows[COLUMNS].copy()
+    d = rows[COLUMNS].reset_index(drop=True)
     d["known_at"] = pd.to_datetime(d["known_at"], utc=True).astype(old["known_at"].dtype)
-    d["n_tags"] = d.groupby("key")["symbol"].transform("nunique").astype(np.int16)
-    # The same headline about the same company again within 5 days is no news.
-    near = old[old["known_at"] >= d["known_at"].min() - pd.Timedelta(days=5)]
-    seen = near.groupby(["symbol", "key"])["known_at"].max()
-    last = pd.MultiIndex.from_frame(d[["symbol", "key"]]).map(seen.to_dict())
-    gap = d["known_at"].reset_index(drop=True) - pd.Series(pd.to_datetime(list(last), utc=True))
-    d = d[(gap.isna() | (gap > pd.Timedelta(days=5))).to_numpy()]
+    stored, d["n_tags"] = _count_tags(old, d)
+    old.loc[stored.index, "n_tags"] = np.maximum(old.loc[stored.index, "n_tags"], stored)
+    d = only_new(d, old[old["known_at"] >= d["known_at"].min() - AGAIN])
     if d.empty:
         return 0
-    d["flags"] = rule_bits(d["title"])
-    both = pd.concat([old, d[old.columns]], ignore_index=True).sort_values("known_at", kind="stable")
-    tmp = ARCHIVE.with_suffix(".tmp")
-    both.to_parquet(tmp, index=False, compression="zstd")
-    os.replace(tmp, ARCHIVE)
+    d["flags"] = rule_bits(d["title"], d["symbol"])
+    db.save(pd.concat([old, d[old.columns]], ignore_index=True).sort_values("known_at", kind="stable"), ARCHIVE)
     return len(d)
 
 
 def reflag() -> int:
     """Apply changed keyword rules to the stored headlines. Returns the number of changes."""
     d = load()
-    new = rule_bits(d["title"])
+    new = rule_bits(d["title"], d["symbol"])
     changed = int((new != d["flags"].to_numpy()).sum())
     d["flags"] = new
-    tmp = ARCHIVE.with_suffix(".tmp")
-    d.to_parquet(tmp, index=False, compression="zstd")
-    os.replace(tmp, ARCHIVE)
+    db.save(d, ARCHIVE)
     return changed
 
 

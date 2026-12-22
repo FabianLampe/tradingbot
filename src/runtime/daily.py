@@ -41,9 +41,14 @@ LABEL = {CORE: "S&P-500-ETF", LEVERED: "S&P-500-ETF mit Hebel"}
 
 # ---------------------------------------------------------------- prices ----
 
+def history(symbol: str) -> pd.DataFrame | None:
+    """Adjusted opening and closing prices and the traded value per day. Read again only after the file has changed."""
+    path = db.price_path(symbol)
+    return _read(symbol, path.stat().st_mtime_ns if path.exists() else 0)
+
+
 @lru_cache(maxsize=4096)
-def _history(symbol: str) -> pd.DataFrame | None:
-    """Adjusted opening and closing prices and the traded value per day."""
+def _read(symbol: str, written: int) -> pd.DataFrame | None:
     try:
         f = db.read_prices(symbol)
     except FileNotFoundError:
@@ -57,14 +62,14 @@ def _history(symbol: str) -> pd.DataFrame | None:
 
 def _close(symbol: str, day) -> float:
     """Last adjusted close on or before `day`."""
-    h = _history(symbol)
+    h = history(symbol)
     h = h[h.index <= pd.Timestamp(day)] if h is not None else None
     return float(h["ac"].iloc[-1]) if h is not None and len(h) else float("nan")
 
 
 def quote(symbol: str, day: pd.Timestamp, since: str | None) -> paper.Quote:
     """Prices of one day; `since` = day of the close at which a position was last valued."""
-    h = _history(symbol)
+    h = history(symbol)
     if h is None:
         return paper.Quote(np.nan, np.nan, np.nan)
     before = h[h.index < day]
@@ -80,9 +85,14 @@ def _rate(day: pd.Timestamp) -> float:
 
 # --------------------------------------------------------------- evening ----
 
+def _still_coming(day: pd.Timestamp) -> bool:
+    """Some prices reach Yahoo late. The first evening run waits for them, the second one at 18:00 New York does not."""
+    return pd.Timestamp.now(tz=calendar.NY) < (day + pd.Timedelta(hours=17, minutes=45)).tz_localize(calendar.NY)
+
+
 def settle(s: Strategy, log=print) -> int:
     """Book every finished trading day since the last booking. Returns the number of days."""
-    _history.cache_clear()
+    _read.cache_clear()
     c = settings.load(s.config)
     state = paper.load_state(s.account, c.start_capital)
     orders = paper.open_orders(s.account)
@@ -99,6 +109,10 @@ def settle(s: Strategy, log=print) -> int:
         index = quote("SPY", day, state.day)
         if not np.isfinite(index.close):
             raise RuntimeError(f"SPY-Kurs vom {name} fehlt")
+        late = [o["symbol"] for o in todo if o["symbol"] in quotes and not np.isfinite(quotes[o["symbol"]].open)]
+        if late and _still_coming(day):          # without a price an order would lapse
+            log(f"  {s.name}: Kurse vom {day:%d.%m.%Y} fehlen noch für {', '.join(late)}, zweiter Versuch um Mitternacht")
+            break
         for o in todo:                           # number of shares was fixed at the reference close
             if o["ref_day"]:
                 x = "SPY" if o["symbol"] in (CORE, LEVERED) else o["symbol"]
@@ -170,6 +184,17 @@ def _recent_news(x, t: int, days: int = 10) -> pd.DataFrame:
     tone = np.where(pos >= 0, news_features.headline_tone(n, store, pos), np.nan)
     return (n.assign(tone=tone)[["symbol", "known_at", "title", "publisher", "source", "flags", "tone", "date_only"]]
             .sort_values("known_at", ascending=False).reset_index(drop=True))
+
+
+def _bridge_gaps(x, t: int, log) -> None:
+    """A held share whose last closing price is missing is judged by the days before. Otherwise the bot
+    would sell it only because a price came late. After STALE_DAYS without a price it does leave the selection."""
+    col = {i: j for j, i in enumerate(x.m.ids)}
+    for sym in held():
+        j = col.get(sym)
+        if j is not None and not x.ok[t, j] and not np.isfinite(x.m.ac[t - 1, j]) and x.ok[t - paper.STALE_DAYS:t, j].any():
+            x.ok[t, j] = True
+            log(f"  {sym}: letzter Kurs fehlt, es zählt der davor")
 
 
 def in_market(s: Strategy, now=None) -> pd.Timestamp | None:
@@ -263,6 +288,7 @@ def decide(which: Sequence[Strategy], log=print, warnings: list[str] | None = No
     """Rank all companies once, then write down the orders of every strategy in `which` for the next opening auction."""
     x = model_input.build()
     t = len(x.m.days) - 1
+    _bridge_gaps(x, t, log)
     r = ranking.rank_companies(table.make_table(x), x.y, x.ok, x.m.days)
     ranked, links = _snapshot(x, r, t)
     trade_day = calendar.next_open()
@@ -271,18 +297,19 @@ def decide(which: Sequence[Strategy], log=print, warnings: list[str] | None = No
 
     def job(s: Strategy) -> tuple[Strategy, dict]:
         plan = _orders(s, x, r, t, ranked, trade_day, log) | {"warnings": warnings or []}
-        (LIVE / s.plan).write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")
+        db.save_text(json.dumps(plan, ensure_ascii=False, indent=1), LIVE / s.plan)
         return s, plan
 
     plans, failed = _each(which, job, log)
     for s in strategies.ALL:
-        ranked[s.share] = ranked["symbol"].map(paper.planned(s.account)).fillna(0.0)
-    ranked.to_parquet(LIVE / "ranking.parquet", index=False)
-    links.to_parquet(LIVE / "links.parquet", index=False)
-    _recent_news(x, t).to_parquet(LIVE / "news.parquet", index=False)
-    ranked[["symbol", "score", "slow", "fast", *(s.share for s in strategies.ALL)]].to_parquet(
-        LIVE / "history" / f"{trade_day.date()}.parquet", index=False)
-    r.weights.to_parquet(LIVE / "trust.parquet", index=False)
+        part = paper.planned(s.account, settings.load(s.config).start_capital)
+        ranked[s.share] = ranked["symbol"].map(part).fillna(0.0)
+    db.save(ranked, LIVE / "ranking.parquet")
+    db.save(links, LIVE / "links.parquet")
+    db.save(_recent_news(x, t), LIVE / "news.parquet")
+    db.save(ranked[["symbol", "score", "slow", "fast", *(s.share for s in strategies.ALL)]],
+            LIVE / "history" / f"{trade_day.date()}.parquet")
+    db.save(r.weights, LIVE / "trust.parquet")
     del x, r
     gc.collect()
     machine.free_gpu()
@@ -301,7 +328,7 @@ def _before_decision(trade_day: pd.Timestamp) -> bool:
 
 
 def _px(symbol: str) -> float | None:
-    h = _history(symbol)
+    h = history(symbol)
     return float(h["px"].iloc[-1]) if h is not None and len(h) else None
 
 
@@ -313,8 +340,8 @@ def _eur_usd() -> float:
 # ------------------------------------------------------------------ jobs ----
 
 def held() -> tuple[str, ...]:
-    """Shares in any of the accounts."""
-    return tuple(sorted({x for s in strategies.ALL for x in paper.load_state(s.account).positions}))
+    """Shares in any of the accounts, or ordered for one."""
+    return tuple(sorted({x for s in strategies.ALL for x in paper.symbols(s.account)}))
 
 
 def run(log=print, update: bool = True, everything: bool = False) -> list[tuple[Strategy, dict]]:
@@ -326,12 +353,12 @@ def run(log=print, update: bool = True, everything: bool = False) -> list[tuple[
     warnings = refresh.update_all(held(), everything, log) if update else []
 
     def finish(s: Strategy) -> Strategy | None:
-        if not settle(s, log):
+        days, busy = settle(s, log), in_market(s)
+        if busy is not None:
+            log(f"  {s.name}: Die Orders vom {busy:%d.%m.%Y} sind noch nicht abgerechnet, neuer Plan danach")
+        elif not days:
             log(f"  {s.name}: kein neuer Börsentag abzurechnen")
-        busy = in_market(s)
-        if busy is None:
-            return s
-        log(f"  {s.name}: Die Orders vom {busy:%d.%m.%Y} laufen gerade; neuer Plan nach der Abrechnung (ab 22:20 Uhr)")
+        return s if busy is None else None
 
     free, failed = _each(strategies.ALL, finish, log)
     free, plans = [s for s in free if s], []
