@@ -59,6 +59,8 @@ Von 2015 bis zum 18.12.2025 hat der Bot in der Rückrechnung 2.222-mal gekauft u
 - **Die Reihenfolge der Prognosen stimmt im Mittel, aber der Unterschied ist klein.** Das Zehntel mit der besten Prognose lief in 40 Börsentagen 0,37 % besser als vergleichbare Aktien (Prognose: 0,31 %), das schlechteste 0,68 % schlechter (Prognose: 0,90 %). In drei von elf Jahren war es umgekehrt: 2016, 2020 und 2024.
 - **Aus 1.000 € wurden bis zum 18.12.2025 4.735 €, mit dem S&P 500 wären es 3.948 € gewesen.** Davon brachte der Index mit Hebel 4.632 €, die Käufe brachten 1.021 €. Die Leerverkäufe kosteten 649 €, Handelskosten und Zinsen 1.269 €.
 - **Im Portfolio lagen am 18.12.2025** 25 gekaufte Aktien für 1.359 €, der S&P-500-ETF mit 3-fachem Hebel für 2.701 € und 2.431 € Bargeld. Davon gehen 1.755 € für 25 leerverkaufte Aktien ab, die der Bot zurückkaufen muss.
+- **Mit zusätzlich 100 € im Monat** wären 14.200 € eingezahlt worden und 38.932 € im Konto gewesen, mit dem S&P 500 35.350 €. Zwischendurch waren einmal 9.334 € Gewinn wieder weg.
+- **Eine höhere Prognose machte einen einzelnen Kauf nicht treffsicherer.** Von den 445 Käufen mit der höchsten Prognose schlugen 44 % den Index, von den übrigen 52 %. Bei zufällig gewählten Aktien wären es 47 % gewesen.
 
 ## Wie sicher ist der Vorsprung?
 

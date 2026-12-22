@@ -42,14 +42,14 @@ def show(f: go.Figure, key: str) -> None:
     st.plotly_chart(f, key=key, theme=None, config={"displayModeBar": False, "locale": "de"})
 
 
-def lines(d: pd.DataFrame, style: dict[str, tuple[str, float]], height: int = 380, percent: bool = False,
+def lines(d: pd.DataFrame, style: dict[str, tuple], height: int = 380, percent: bool = False,
           log: bool = False, split: tuple[str, str] | None = None) -> go.Figure:
-    """`style`: column -> (colour name, line width). `split` = (day, label) of a vertical marker."""
+    """`style`: column -> (colour name, line width[, dash]). `split` = (day, label) of a vertical marker."""
     c = colors()
     f = _base(height, hovermode="x unified", showlegend=len(style) > 1)
     form = "%{y:+.1%}" if percent else "%{y:,.0f} €"
-    for name, (col, width) in style.items():
-        f.add_scatter(x=d.index, y=d[name], name=name, mode="lines", line=dict(color=c[col], width=width),
+    for name, (col, width, *dash) in style.items():
+        f.add_scatter(x=d.index, y=d[name], name=name, mode="lines", line=dict(color=c[col], width=width, dash=dash[0] if dash else None),
                       hovertemplate=form)
         s = d[name].dropna()
         f.add_scatter(x=[s.index[-1]], y=[s.iloc[-1]], mode="markers", showlegend=False, hoverinfo="skip",

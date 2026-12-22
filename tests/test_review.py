@@ -10,7 +10,7 @@ import pytest
 from src.explain import reasons, review
 from src.features import panel
 from src.model.ranking import Ranking, speed
-from src.portfolio import simulator
+from src.portfolio import savings, simulator
 from src.portfolio.builder import Costs, Rules
 
 START, STOP = 300, 500
@@ -88,6 +88,25 @@ def test_the_portfolio_adds_up_to_the_account(market, signal, ranking):
     np.testing.assert_allclose(last["gain"], still["gain"].reindex(last.index), atol=1e-9)
     etf = p[p["kind"] == "ETF"].groupby("date")[["value", "acts_like"]].sum()
     assert (etf["acts_like"] >= etf["value"] - 1e-12).all() and etf["value"].max() > 0
+
+
+def test_the_pieces_of_a_gain_fit_any_savings_plan(market, signal, ranking):
+    d, res, _, _ = played(market, signal, ranking)
+    n, equity, days = len(res.daily), res.daily["equity"].to_numpy(), res.daily.index
+    p = review.pieces(market, res.weights[:n], equity, START, [77])
+    whole = p.groupby(["symbol", "opened"])["gain"].sum()
+    np.testing.assert_allclose(whole.reindex(pd.MultiIndex.from_frame(d[["symbol", "opened"]])), d["gain"], atol=1e-12)
+    assert not p.duplicated(["symbol", "opened", "since"]).any() and len(p) > len(d)
+    # money paid in every month: all pieces together must earn what the shares earned day by day
+    value = savings.account(res.daily["ret"], savings.payments(days, 1000, 100))
+    own = value / res.daily["equity"]
+    earned = ((res.daily["long"] + res.daily["short"]) * own * res.daily["equity"] / (1 + res.daily["ret"])).sum()
+    assert (p["gain"] * p["since"].map(own)).sum() == pytest.approx(earned, rel=1e-6)
+    # and the pieces up to a cut are what the positions had earned by then
+    then = p[p["since"] < days[77]].groupby(["symbol", "opened"])["gain"].sum()
+    part = review.trades(look(market, signal), ranking, ranking.alpha(np.ones(market.shape, np.float32), review.HORIZON),
+                         res.weights[:77], equity[:77], START, Rules()).set_index(["symbol", "opened"])["gain"]
+    np.testing.assert_allclose(then.reindex(part.index), part, atol=1e-12)
 
 
 def test_the_reasons_know_nothing_of_the_future(market, signal, ranking):

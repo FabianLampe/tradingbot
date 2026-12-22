@@ -114,6 +114,23 @@ def trades(x, r: Ranking, score: np.ndarray, weights: np.ndarray, equity: np.nda
     return pd.concat([d, points.add_prefix("g:").astype(np.float32)], axis=1).sort_values(["opened", "rank"]).reset_index(drop=True)
 
 
+def pieces(m, weights: np.ndarray, equity: np.ndarray, start: int, cuts: list[int]) -> pd.DataFrame:
+    """The gain of every position, cut into months and at the rows `cuts`, as fractions of the starting capital.
+    With a savings plan more money is at work later, so every month counts differently."""
+    _, gain, _ = _book(m, weights, equity, start)
+    j, a, b = runs(weights)
+    n = len(weights)
+    month = m.days[start:start + n].to_period("M")
+    edges = sorted({0, n, *(np.flatnonzero(month[1:] != month[:-1]) + 1).tolist(), *(c for c in cuts if 0 < c < n)})
+    out = []
+    for lo, hi in zip(edges[:-1], edges[1:]):
+        k = np.flatnonzero((a < hi) & (b > lo))
+        p, q = np.maximum(a[k], lo), np.minimum(b[k], hi)
+        out.append(pd.DataFrame({"symbol": np.array(m.ids)[j[k]], "opened": m.days[start + a[k]], "since": m.days[start + p],
+                                 "gain": gain[q, j[k]] - gain[p, j[k]]}))
+    return pd.concat(out, ignore_index=True)
+
+
 def portfolio(x, weights: np.ndarray, daily: pd.DataFrame, start: int, rules: Rules, done: pd.DataFrame, ends: list[int]) -> pd.DataFrame:
     """Everything the account held after the days in the rows `ends`, valued at the next opening.
 

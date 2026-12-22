@@ -24,7 +24,7 @@ from src.explain.reasons import WHAT  # noqa: E402
 from src.features.text_rules import LABELS_DE, PATTERNS  # noqa: E402
 from src.german import euro, number, percent  # noqa: E402
 from src.model.ranking import FAST  # noqa: E402
-from src.portfolio import settings  # noqa: E402
+from src.portfolio import savings, settings  # noqa: E402
 from src.portfolio.backtest import FIRST_LOOK, MAIN, OUT, UNSEEN_FROM  # noqa: E402
 from src.runtime import paper  # noqa: E402
 from src.runtime.daily import LIVE  # noqa: E402
@@ -415,8 +415,8 @@ def page_result() -> None:
 
 def page_review() -> None:
     st.title("Dein Gewinn mit dem Bot seit 2015")
-    t, f, r, daily, held = (load(OUT / x) for x in ("trades.parquet", "forecast.parquet", "returns.parquet", "daily.parquet", "portfolio.parquet"))
-    if any(x is None for x in (t, f, r, daily, held)):
+    t, f, r, daily, held, gains = (load(OUT / f"{x}.parquet") for x in ("trades", "forecast", "returns", "daily", "portfolio", "gains"))
+    if any(x is None for x in (t, f, r, daily, held, gains)):
         st.info("Noch keine Rückrechnung vorhanden: `python scripts/run_backtest.py`")
         return
     st.markdown("**Zurückgerechnet, kein echtes Geld.** Der heutige Bot entscheidet hier an jedem Tag nur mit dem, was damals um 08:30 Uhr "
@@ -424,36 +424,62 @@ def page_review() -> None:
                 f"Im einzigen Jahr, das er nicht kannte, machte er **{percent(FIRST_LOOK[MAIN])}**, der S&P 500 "
                 f"**{percent(FIRST_LOOK['S&P 500'])}**.")
     first, every = r.index[0], "2015 bis 2025"
-    c = st.columns([1, 1, 2])
+    c = st.columns(4)
     span = c[0].selectbox("Zeitraum", [every, *map(str, sorted(r.index.year.unique()))])
-    stake = c[1].number_input("Einsatz im Januar 2015 in €", 100, 100_000, 1000, 100)
+    stake = c[1].number_input("Einsatz im Januar 2015 in €", 0, 100_000, 1000, 100)
+    monthly = c[2].number_input("Jeden Monat dazu in €", 0, 10_000, 100, 50)
+    if not stake + monthly:
+        st.info("Trag oben einen Einsatz oder einen monatlichen Betrag ein.")
+        return
     a, b = (first, pd.Timestamp(UNSEEN_FROM)) if span == every else (pd.Timestamp(f"{span}-01-01"), pd.Timestamp(f"{int(span) + 1}-01-01"))
+    r = r[[MAIN, "S&P 500"]].fillna(0)
+    paid = savings.payments(r.index, stake, monthly)
+    net = savings.invested(paid, daily, settings.load().rules.lever)
+    whole = savings.account(r[MAIN], net)
+    own = whole / daily["equity"]                            # every amount of the backtest counts this many times on that day
+    begin = float(whole[whole.index < a].iloc[-1]) if a > first else 0.0
+    gains = gains.assign(gain=gains["gain"] * gains["since"].map(own))
+    t = t.join(gains.groupby(["symbol", "opened"])["gain"].sum().rename("euro"), on=["symbol", "opened"])
     orders = sum(int(((t[x] >= a) & (t[x] < b)).sum()) for x in ("opened", "closed"))
     t = t[(t["opened"] >= a) & (t["opened"] < b)]
-    r, daily = (d[(d.index >= a) & (d.index < b)] for d in (r[[MAIN, "S&P 500"]].fillna(0), daily))
+    r, daily, paid, net, own = (d[(d.index >= a) & (d.index < b)] for d in (r, daily, paid, net, own))
     long, short, last = t[t["long"]], t[~t["long"]], daily.index[-1]
 
     def money(v: float, sign: bool = False) -> str:
         return number(v, 0, sign) + " €"
 
-    worth = stake * daily["equity"] / (1 + daily["ret"])                     # of the account at the start of each day
-    begin = float(worth.iloc[0])
-    growth = pd.concat([pd.DataFrame(begin, [r.index[0] - pd.Timedelta(days=1)], r.columns), begin * (1 + r).cumprod()])
-    end = growth.iloc[-1]
+    level = "Eingezahlt" if a <= first else "Anfangsstand und Einzahlungen"
+    value = pd.DataFrame({MAIN: savings.account(r[MAIN], net, begin), "S&P 500": savings.account(r["S&P 500"], paid, begin),
+                          level: begin + paid.cumsum()})
+    won = value[MAIN] - value[level]
+    end, growth = value.iloc[-1], (1 + r).cumprod()
+    # over all years the gain is compared with the money paid in, in a single year the return of the account counts
+    pct = {x: end[x] / end[level] - 1 if span == every else growth[x].iloc[-1] - 1 for x in growth}
+    grey = {"delta_color": "off", "delta_arrow": "off"}
     k = st.columns(5)
-    k[0].metric("Eingesetzt" if a <= first else f"Konto Anfang {span}", money(begin))
+    if a <= first:
+        rate = f"{(paid > 0).sum()} × {money(monthly)}"
+        k[0].metric("Eingezahlt", money(end[level]), (f"{money(stake)} + {rate}" if stake else rate) if monthly else None, **grey)
+    else:
+        k[0].metric(f"Konto Anfang {span}", money(begin), f"{money(paid.sum(), True)} eingezahlt" if monthly else None, **grey)
     k[1].metric(f"Konto am {last:%d.%m.%Y}", money(end[MAIN]))
-    k[2].metric("Dein Gewinn", money(end[MAIN] - begin, True), percent(end[MAIN] / begin - 1, digits=0), delta_color="off", delta_arrow="off")
-    k[3].metric("Konto nur mit S&P 500", money(end["S&P 500"]), percent(end["S&P 500"] / begin - 1, digits=0), delta_color="off", delta_arrow="off")
-    k[4].metric("Größter Einbruch", percent(float((growth[MAIN] / growth[MAIN].cummax() - 1).min()), digits=0),
-                help="So weit lag das Konto zwischendurch unter seinem letzten Höchststand.")
-    charts.show(charts.lines(growth, {"S&P 500": ("grey", 2), MAIN: ("blue", 2)}, 360), "money")
+    k[2].metric("Dein Gewinn", money(won.iloc[-1], True), percent(pct[MAIN], digits=0), **grey)
+    k[3].metric("Konto nur mit S&P 500", money(end["S&P 500"]), percent(pct["S&P 500"], digits=0), **grey)
+    k[4].metric("Größter Einbruch", percent(float((growth[MAIN] / growth[MAIN].cummax().clip(lower=1) - 1).min()), digits=0),
+                money(float((won - won.cummax().clip(lower=0)).min())), **grey,
+                help="In Prozent: so weit lag das Konto unter seinem letzten Höchststand. In Euro: so viel Gewinn war zwischendurch wieder weg.")
+    charts.show(charts.lines(value, {"S&P 500": ("grey", 2), MAIN: ("blue", 2), level: ("soft", 2, "dot")}, 360), "money")
+    if stake and monthly and span == every:
+        alone = stake * daily["equity"].iloc[-1]
+        st.markdown(f"Aus den {money(stake)} vom Januar 2015 wurden {money(alone)}, aus den monatlichen Einzahlungen "
+                    f"von zusammen {money(end[level] - stake)} wurden {money(end[MAIN] - alone)}.")
     st.caption("Spanne, Zinsen und ETF-Gebühren sind abgezogen, Steuern und feste Ordergebühren nicht. "
                f"Allein die {number(orders)} Ein- und Ausstiege würden bei 1 € je Order {number(orders)} € kosten.")
 
     st.subheader(f"Was am {last:%d.%m.%Y} im Portfolio liegt")
-    h = held[held["date"] == last]
-    h = h.assign(**{x: h[x] * stake for x in ("value", "gain", "acts_like")})
+    h = held[held["date"] == last].drop(columns="gain")
+    h = h.assign(value=h["value"] * own.iloc[-1], acts_like=h["acts_like"] * own.iloc[-1])
+    h = h.join(gains[gains["since"] <= last].groupby(["symbol", "opened"])["gain"].sum(), on=["symbol", "opened"])
     kind = h.groupby("kind")["value"].agg(["sum", "size"]).reindex(["Kauf", "ETF", "Bargeld", "Leerverkauf"], fill_value=0)
     k = st.columns(4)
     k[0].metric(f"{kind['size']['Kauf']} gekaufte Aktien", money(kind["sum"]["Kauf"]))
@@ -478,29 +504,34 @@ def page_review() -> None:
 
     if span == every:
         st.subheader("Jahr für Jahr")
-        y = growth.iloc[1:].groupby(growth.index[1:].year).last()
-        was = y.shift(fill_value=begin)
+        y, year = value.groupby(value.index.year).last(), growth.groupby(growth.index.year).last()
+        year = year / year.shift(fill_value=1.0) - 1
+        so_far = y[MAIN] - y[level]
 
         def reasons(main: pd.Series) -> str:
             """The two most frequent main reasons."""
             return ", ".join(f"{g} {percent(v, False, 0)}" for g, v in main.value_counts(normalize=True).head(2).items())
 
         y = pd.DataFrame({
-            "Endstand": y[MAIN].map(money), "Gewinn": (y[MAIN] - was[MAIN]).map(lambda v: money(v, True)),
-            "Bot": (y[MAIN] / was[MAIN] - 1).map(percent), "S&P 500": (y["S&P 500"] / was["S&P 500"] - 1).map(percent),
+            "Eingezahlt": y[level].map(money), "Endstand": y[MAIN].map(money),
+            "Gewinn": (so_far - so_far.shift(fill_value=0.0)).map(lambda v: money(v, True)),
+            "Bot": year[MAIN].map(percent), "S&P 500": year["S&P 500"].map(percent),
             "Käufe vor allem wegen": long.groupby(long["opened"].dt.year)["main"].agg(reasons),
             "Leerverkäufe vor allem wegen": short.groupby(short["opened"].dt.year)["main"].agg(reasons),
             "Marktrisiko": daily["market"].groupby(daily.index.year).mean().map(lambda v: number(v, 1) + "-fach")})
+        note = {"Eingezahlt": "Alle Einzahlungen bis zum Jahresende", "Gewinn": "Nur in diesem Jahr",
+                "Marktrisiko": "Durchschnitt. Bei 1-fach schwankt das Konto wie der S&P 500."}
         st.dataframe(y.rename_axis("Jahr"), height="content", column_config={
-            x: st.column_config.TextColumn(alignment="left" if "wegen" in x else "right", width=250 if "wegen" in x else 88,
-                                           help="Durchschnitt. Bei 1-fach schwankt das Konto wie der S&P 500." if x == "Marktrisiko" else None)
+            x: st.column_config.TextColumn(alignment="left" if "wegen" in x else "right", width=245 if "wegen" in x else 80, help=note.get(x))
             for x in y.columns})
         st.caption(f"2025 bis zum {last:%d.%m.}, danach beginnt das Testjahr.")
 
     st.subheader("Woher der Gewinn kommt")
     parts = {"Käufe": daily["long"], "Leerverkäufe": daily["short"], "Index-Baustein mit Hebel": daily["core"],
              "Kosten und Zinsen": -daily["cost"] - daily["financing"]}
+    worth = own * daily["equity"] / (1 + daily["ret"])                      # of the account at the start of each day
     parts = {name: float((v * worth).sum()) for name, v in parts.items()}
+    parts["Kosten und Zinsen"] -= float((paid - net).sum())
     charts.show(charts.bars(list(parts), list(parts.values()), [f"{x}: {euro(v, True)}" for x, v in parts.items()], unit=" €", digits=0), "from")
     st.caption("Leerverkäufe kosten in steigenden Märkten Geld, machen dafür die Einbrüche kleiner.")
 
@@ -551,7 +582,7 @@ def page_review() -> None:
     d = d.sort_values("opened", ascending=False)
     show = pd.DataFrame({"share": d["symbol"] + " – " + d["name"], "side": np.where(d["long"], "Kauf", "Leer"), "opened": d["opened"],
                          "why": d["why"], "closed": d["closed"], "why_closed": d["why_closed"], "forecast": d["forecast"].astype(float),
-                         "move": d["move"], "gain": (d["gain"] * stake).round(2) + 0.0})
+                         "move": d["move"], "gain": d["euro"].round(2) + 0.0})
     st.dataframe(show, hide_index=True, height=620, row_height=106, placeholder="hält noch", column_config={
         "share": st.column_config.TextColumn("Aktie", width=110), "side": st.column_config.TextColumn("Art", width=50),
         "opened": st.column_config.DateColumn("Von", format="DD.MM.YYYY", width=82),
