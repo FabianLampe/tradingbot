@@ -59,6 +59,8 @@ def lines(d: pd.DataFrame, style: dict[str, tuple], height: int = 380, percent: 
                        dict(dtickrange=[None, 27 * 86_400_000], value="%d.%m."),
                        dict(dtickrange=[27 * 86_400_000, "M11"], value="%m/%Y"),
                        dict(dtickrange=["M12", None], value="%Y")])
+    if (d.index[-1] - d.index[0]).days <= 10:                 # in the first days: never two labels for the same day
+        f.update_xaxes(dtick=86_400_000)
     f.update_yaxes(tickformat=".0%" if percent else ",.0f", ticksuffix="" if percent else " €",
                    type="log" if log else "linear")
     if log:

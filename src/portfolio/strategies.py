@@ -3,7 +3,11 @@
   Bot             many small positions, long and short        config/bot.yaml
   Volles Risiko   few big bets, up to all money in one share  config/risiko.yaml
 
-Everything that depends on the strategy is asked from here, so that the two can never mix.
+And a guest for comparison, whose orders are written by the language model Claude Sonnet (src/runtime/guest.py):
+
+  Sonnet          whatever it likes, within limits            config/sonnet.yaml
+
+Everything that depends on the strategy is asked from here, so that they can never mix.
 """
 from __future__ import annotations
 
@@ -34,3 +38,11 @@ RISK = Strategy("Volles Risiko", config.CONFIG_DIR / "risiko.yaml", config.JOURN
                 # for the bets: the ranking had been looked at there before, with the strategy above.
                 {"Volles Risiko": 0.2111, "S&P 500": 0.0933})
 ALL = (BOT, RISK)
+SONNET = Strategy("Sonnet", config.CONFIG_DIR / "sonnet.yaml", config.JOURNAL_DIR / "paper_sonnet.sqlite", "today_sonnet.json",
+                  "weight_sonnet", "sonnet")
+GUESTS = (SONNET,)                  # booked every evening like the others, but the bot never plans for them
+
+
+def accounts() -> tuple[Strategy, ...]:
+    """Everybody who has a paper account."""
+    return ALL + GUESTS

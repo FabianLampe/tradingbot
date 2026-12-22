@@ -122,7 +122,7 @@ def evening(update: bool = True) -> bool:
     def job() -> None:
         analyst.unload()
         if daily.run(log, update):
-            notify.send("\n\n".join(notify.account_text(s) for s in strategies.ALL))
+            notify.send("\n\n".join(notify.account_text(s) for s in daily.active()))
     return _guarded("Abendlauf", job)
 
 
@@ -155,7 +155,7 @@ def catch_up(now: pd.Timestamp | None = None) -> str | None:
         return day < last if day else len(orders) > 0 and orders["trade_day"].min() <= last
 
     unplanned = any(p is None or p["trade_day"] <= last for p in plans.values())
-    return "evening" if unplanned or any(behind(s) for s in strategies.ALL) else None
+    return "evening" if unplanned or any(behind(s) for s in strategies.accounts()) else None
 
 
 def main(job, description: str) -> None:

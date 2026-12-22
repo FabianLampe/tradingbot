@@ -85,7 +85,7 @@ def rename(moves: dict[str, str]) -> None:
     """
     if not moves:
         return
-    for s in strategies.ALL:
+    for s in strategies.accounts():
         paper.rename(moves, s.account)
     for path, key in (TABLES | LISTS).items():
         if not path.exists():
@@ -263,9 +263,9 @@ def follow_account(before: pd.DataFrame, log=print) -> None:
     """After a rebuild: a company in a paper account may be called differently now. `before` = the old register."""
     now = us_universe.registry()
     ids = now.reset_index().drop_duplicates("cik").set_index("cik")["symbol"]
-    moves = {s: ids[before.at[s, "cik"]] for s in sorted({x for own in strategies.ALL for x in paper.symbols(own.account)})
+    moves = {s: ids[before.at[s, "cik"]] for s in sorted({x for own in strategies.accounts() for x in paper.symbols(own.account)})
              if s in before.index and (s not in now.index or now.at[s, "cik"] != before.at[s, "cik"]) and before.at[s, "cik"] in ids.index}
-    for own in strategies.ALL:
+    for own in strategies.accounts():
         paper.rename(moves, own.account)
     if moves:
         log("  In den Übungskonten umbenannt: " + ", ".join(f"{a} → {b}" for a, b in moves.items()))

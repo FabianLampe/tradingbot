@@ -79,7 +79,7 @@ def quote(symbol: str, day: pd.Timestamp, since: str | None) -> paper.Quote:
     return paper.Quote(prev, float(h.at[day, "ao"]), float(h.at[day, "ac"]), float(before["dvol"].iloc[-63:].mean()))
 
 
-def _rate(day: pd.Timestamp) -> float:
+def rate(day: pd.Timestamp) -> float:
     return float(simulator.money_market(pd.DatetimeIndex([day]))[0])
 
 
@@ -123,7 +123,7 @@ def settle(s: Strategy, log=print) -> int:
         stale = {x for x, q in quotes.items()
                  if not np.isfinite(q.close) and pd.Timestamp(state.marks.get(x, name)) < limit}
         nights = (day - pd.Timestamp(state.day)).days if state.day else 0
-        state, row, fills = paper.settle_day(state, name, todo, quotes, index, _rate(day), nights,
+        state, row, fills = paper.settle_day(state, name, todo, quotes, index, rate(day), nights,
                                              c.costs, c.rules, stale)
         paper.book(state, row, fills, s.account)
         n += 1
@@ -240,6 +240,19 @@ def _why(rules: builder.Rules, x, score: np.ndarray, t: int, ranked: pd.DataFram
     return why
 
 
+def order_list(state: paper.State, want: dict[str, float], known: pd.Timestamp, fx: float, reason: Callable) -> list[dict]:
+    """The orders that turn an account into the wanted one (values at the close of `known`, short < 0)."""
+    out = []
+    for sym in sorted(set(want) | set(state.positions)):
+        now, new = state.positions.get(sym, 0.0), want.get(sym, 0.0)
+        if abs(new - now) < SMALLEST and abs(new) > 0 or new == now:
+            continue
+        price = _px("SPY") if sym == CORE else None if sym == LEVERED else _px(sym)
+        out.append({"symbol": sym, "action": _action(now, new), "value": new - now, "ref_day": str(known.date()), "ref_price": price,
+                    "shares": abs(new - now) * fx / price if price else None, "reason": reason(sym, now, new)})
+    return out
+
+
 def _orders(s: Strategy, x, r: ranking.Ranking, t: int, ranked: pd.DataFrame, trade_day: pd.Timestamp, log) -> dict:
     """Plan of one strategy: writes down its orders and returns what the dashboard shows about it."""
     c, m, score = settings.load(s.config), x.m, score_of(r)
@@ -261,20 +274,15 @@ def _orders(s: Strategy, x, r: ranking.Ranking, t: int, ranked: pd.DataFrame, tr
     info = {k: float(v) for k, v in p.info.items()}
     want = {m.ids[j]: float(p.weights[j]) * state.equity for j in np.flatnonzero(p.weights)}
     want[CORE], want[LEVERED] = p.index[0] * state.equity, p.index[1] / c.rules.lever * state.equity
-    why = _why(c.rules, x, score, t, ranked, info["index_vol"])
-    fx, orders = _eur_usd(), []
-    trading = bool(planner.trade[t]) or not state.positions
-    for sym in sorted(set(want) | set(state.positions)) if trading else []:
-        now, new = state.positions.get(sym, 0.0), want.get(sym, 0.0)
-        if abs(new - now) < SMALLEST and abs(new) > 0 or new == now:
-            continue
+    why, fx = _why(c.rules, x, score, t, ranked, info["index_vol"]), eur_usd()
+
+    def reason(sym: str, now: float, new: float) -> str:
         if sym in LABEL:
-            price = _px("SPY") if sym == CORE else None
-            text = f"bringt das Marktrisiko des Kontos auf das {info['beta']:.2f}-Fache des S&P 500".replace(".", ",")
-        else:
-            price, text = _px(sym), why(sym, now, new / state.equity)
-        orders.append({"symbol": sym, "action": _action(now, new), "value": new - now, "ref_day": str(known.date()),
-                       "ref_price": price, "shares": abs(new - now) * fx / price if price else None, "reason": text})
+            return f"bringt das Marktrisiko des Kontos auf das {info['beta']:.2f}-Fache des S&P 500".replace(".", ",")
+        return why(sym, now, new / state.equity)
+
+    trading = bool(planner.trade[t]) or not state.positions
+    orders = order_list(state, want, known, fx, reason) if trading else []
     stamp = pd.Timestamp.now(tz="Europe/Berlin").isoformat(timespec="seconds")
     paper.place_orders(str(trade_day.date()), orders, stamp, s.account)
     provisional = bool(trade_day != m.days[t] or _before_decision(trade_day))
@@ -301,13 +309,13 @@ def decide(which: Sequence[Strategy], log=print, warnings: list[str] | None = No
         return s, plan
 
     plans, failed = _each(which, job, log)
-    for s in strategies.ALL:
+    for s in strategies.accounts():
         part = paper.planned(s.account, settings.load(s.config).start_capital)
         ranked[s.share] = ranked["symbol"].map(part).fillna(0.0)
     db.save(ranked, LIVE / "ranking.parquet")
     db.save(links, LIVE / "links.parquet")
     db.save(_recent_news(x, t), LIVE / "news.parquet")
-    db.save(ranked[["symbol", "score", "slow", "fast", *(s.share for s in strategies.ALL)]],
+    db.save(ranked[["symbol", "score", "slow", "fast", *(s.share for s in strategies.accounts())]],
             LIVE / "history" / f"{trade_day.date()}.parquet")
     db.save(r.weights, LIVE / "trust.parquet")
     del x, r
@@ -322,6 +330,11 @@ def last_plan(s: Strategy) -> dict | None:
     return json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
 
 
+def active() -> list[Strategy]:
+    """The strategies of the bot, and every guest that has decided at least once."""
+    return [s for s in strategies.accounts() if s in strategies.ALL or last_plan(s)]
+
+
 def _before_decision(trade_day: pd.Timestamp) -> bool:
     """Is there still a night of news to come before this day's regular decision?"""
     return pd.Timestamp.now(tz=calendar.NY) < trade_day.tz_localize(calendar.NY) + pd.Timedelta(hours=8)
@@ -332,7 +345,7 @@ def _px(symbol: str) -> float | None:
     return float(h["px"].iloc[-1]) if h is not None and len(h) else None
 
 
-def _eur_usd() -> float:
+def eur_usd() -> float:
     d = pd.read_parquet(config.MACRO_DIR / "fred_panel.parquet")
     return float(d["m_eurusd"].dropna().iloc[-1]) if "m_eurusd" in d else 1.1
 
@@ -341,14 +354,14 @@ def _eur_usd() -> float:
 
 def held() -> tuple[str, ...]:
     """Shares in any of the accounts, or ordered for one."""
-    return tuple(sorted({x for s in strategies.ALL for x in paper.symbols(s.account)}))
+    return tuple(sorted({x for s in strategies.accounts() for x in paper.symbols(s.account)}))
 
 
 def run(log=print, update: bool = True, everything: bool = False) -> list[tuple[Strategy, dict]]:
     """Refresh, settle what is finished, decide for the next opening. Safe to run at any time.
 
     Returns the new plans. A strategy whose orders are in the market gets none, because its next plan
-    depends on their result.
+    depends on their result. Guests are only settled: what they buy is up to them.
     """
     warnings = refresh.update_all(held(), everything, log) if update else []
 
@@ -361,6 +374,7 @@ def run(log=print, update: bool = True, everything: bool = False) -> list[tuple[
         return s if busy is None else None
 
     free, failed = _each(strategies.ALL, finish, log)
+    failed += _each(strategies.GUESTS, lambda s: settle(s, log), log)[1]
     free, plans = [s for s in free if s], []
     if free:
         plans, more = decide(free, log, warnings)

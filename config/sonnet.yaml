@@ -1,0 +1,8 @@
+# Übungskonto des Gasts „Sonnet“: Das Sprachmodell Claude Sonnet handelt zum Vergleich mit.
+# Es sieht dieselbe Rangliste und dieselben Nachrichten wie der Bot, entscheidet aber frei.
+# Seine Orders kommen über scripts/sonnet.py, abgerechnet wird wie bei den anderen Konten.
+
+etf_lever: 3
+cfd_interest: 0.03
+cost_factor: 1.0
+start_capital: 1000

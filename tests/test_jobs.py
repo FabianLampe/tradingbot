@@ -94,6 +94,8 @@ def test_the_evening_run_is_caught_up_until_the_day_is_settled(bot):
     assert jobs.catch_up(at("2026-12-22 18:00")) == "evening"            # settled, but the new plans are missing
     decide("2026-12-23", "2026-12-22 17:00")
     assert jobs.catch_up(at("2026-12-23 07:00")) is None
+    paper.place_orders("2026-12-22", [{"symbol": "A", "action": "Kaufen", "value": 100.0}], "vorher", strategies.SONNET.account)
+    assert jobs.catch_up(at("2026-12-23 07:00")) == "evening"            # the guest's orders are waiting to be booked
 
 
 def test_a_strategy_without_a_plan_gets_one_at_once(bot):

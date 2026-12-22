@@ -10,6 +10,7 @@ Stand: 22. Dezember 2026. Alle Zahlen enthalten Handelskosten und Zinsen, aber k
 - Was er wahrscheinlich kann: ähnlich viel verdienen wie der Index, mit etwas kleineren Einbrüchen in Krisen. Von 2015 bis 2025 verlor er im schlimmsten Fall 25 %, der Index 32 %.
 - **Der größte Teil des Gewinns stammt aus dem Index mit Hebel**, nicht aus der Auswahl einzelner Aktien.
 - **Große Einsätze machten es von 2015 bis 2025 nicht besser, nur riskanter.** Die zweite Strategie „Volles Risiko“ darf alles in eine einzige Aktie stecken: 14,6 % pro Jahr, im schlimmsten Fall −36 %. Ihr gutes letztes Jahr (+21,1 %) hing an drei Aktien.
+- **Das Sprachmodell Sonnet handelte zum Vergleich mit und war nicht besser.** In sieben Wochen verlor es 11,4 %, der Bot 9,9 %, der S&P 500 3,4 %.
 
 ## Wie getestet wurde
 
@@ -90,6 +91,23 @@ Die Regeln standen vor dem Test des letzten Jahres fest, die erste Zahl gilt (Au
 
 Ob sie etwas taugt, zeigt ihr eigenes Übungskonto. Es startet am 23. Dezember 2026 mit 1.000 €.
 
+## Sonnet zum Vergleich
+
+Das Sprachmodell Claude Sonnet 5.6 bekam jeden Montagmorgen dieselbe Rangliste, dieselben Nachrichten und dieselben Kurse wie der Bot und durfte frei entscheiden. Alle starteten am 2. November 2026 mit 1.000 € und zahlten dieselben Kosten. Weiter zurück wäre der Vergleich unfair, weil Sonnet die Zeit bis Oktober 2026 aus seinem Training kennen kann.
+
+| 2.11. bis 21.12.2026 | Konto am Ende | Ergebnis | größter Einbruch | Orders |
+|---|---|---|---|---|
+| S&P 500 | 966 € | −3,4 % | −10,2 % | – |
+| Bot | 901 € | −9,9 % | −15,7 % | 219 |
+| Sonnet | 886 € | −11,4 % | −17,7 % | 78 |
+| Volles Risiko | 827 € | −17,3 % | −23,8 % | 40 |
+
+- **Alle drei waren schlechter als der Index.** Der Bot verlor fast alles davon mit dem gehebelten Index, Sonnet und „Volles Risiko“ vor allem mit ihren Käufen.
+- **Sonnets Auswahl war nicht besser als Zufall.** Ohne Handelskosten wären es 897 € gewesen. Dieselben Beträge in zufällig gezogenen Aktien hätten im Mittel 968 € ergeben, und 83 % dieser Zufallsdepots waren besser.
+- **Sieben Wochen beweisen nichts**, weder gegen Sonnet noch gegen den Bot.
+
+Ab dem 23. Dezember 2026 läuft Sonnet mit einem eigenen Übungskonto weiter: zwei Drittel des Geldes in acht Aktien, ein Drittel im S&P 500, etwas davon mit Hebel, kein Kredit. Entschieden wurde am Abend vorher mit den Kursen vom 21. Dezember. Von allein entscheidet Sonnet nicht neu. Alles dazu steht im Dashboard unter „Sonnet im Vergleich“.
+
 ## Wie sicher ist der Vorsprung?
 
 Er beträgt 1,9 Punkte pro Jahr. Mischt man die Jahre zufällig neu, liegt er in 90 % der Fälle zwischen −3,8 und +7,5 Punkten. Die Wahrscheinlichkeit, dass der Bot auf Dauer mehr verdient als der Index, liegt danach bei rund 70 %, und das noch ohne Abzug für die 130 Versuche. Um sicher zu sein, bräuchte man bei diesem Vorsprung rund 150 Jahre.
@@ -151,4 +169,4 @@ Bei der zweiten Prüfung am 22. Dezember 2026 fielen rund 20 Fehler auf, die den
 - **Übernahmen**: Die größten Einzelverluste entstanden, wenn eine leerverkaufte Firma über Nacht übernommen wurde.
 - **Das Sprachmodell** auf dem eigenen Rechner lässt sich nicht ehrlich an der Vergangenheit testen, weil es sie aus dem Training kennen kann. Es kommentiert deshalb nur. Seine Noten werden gespeichert und mit dem verglichen, was danach passiert.
 
-Was beide Strategien wirklich können, zeigen erst die Übungskonten. Das des Bots läuft seit dem 22. Dezember 2026, das von „Volles Risiko“ startet einen Tag später. Beide stehen im Dashboard unter „Depot“, der Vergleich mit dem S&P 500 unter „Ergebnis“.
+Was beide Strategien wirklich können, zeigen erst die Übungskonten. Das des Bots läuft seit dem 22. Dezember 2026, das von „Volles Risiko“ und das von Sonnet starten einen Tag später. Der Vergleich aller Konten mit dem S&P 500 steht im Dashboard unter „Ergebnis“.

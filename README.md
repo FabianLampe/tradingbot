@@ -17,6 +17,8 @@ The development figures are flattering: about 130 variants were tried on those y
 
 **The second strategy, "Volles Risiko" (full risk),** made 14.6 % a year from 2015 to 2025 with a largest loss of 36.5 %: less than the bot, at more risk. In the last year it made +21.1 %, run once with frozen rules, but three of 37 purchases earned all of it, and barely different scores give anything from 13 % to 55 %. Always putting everything into the top-ranked share would have turned 1,000 € into 579 €.
 
+**A language model as a rival.** Claude Sonnet got the same ranking, news and prices and decided freely once a week. From 2 November to 21 December 2026 it lost 11.4 %, the bot 9.9 %, the second strategy 17.3 % and the S&P 500 3.4 %. Seven weeks prove nothing, so Sonnet now has its own paper account as well.
+
 ## How a decision is made
 
 1. **News.** Headlines, SEC reports (results, deals, trouble), insider purchases and quarterly accounts are collected up to 08:30 New York time. A finance language model (FinBERT) measures the tone, rules recognise events such as raised guidance, lawsuits or takeovers, and price targets are read by their numbers.
@@ -51,6 +53,7 @@ No account or API key is needed. Optional settings (phone messages, language mod
 | `python scripts/run_premarket.py` | morning run by hand: orders of both accounts for the next opening |
 | `python scripts/run_daily.py` | evening run by hand: settles the day at real prices |
 | `python scripts/run_weekly.py` | weekly run by hand: new ticker symbols and companies |
+| `python scripts/sonnet.py lage` | what Sonnet sees before a decision; `handeln file.json` places its orders |
 | `python -m app.telegram_bot` | answers questions on Telegram |
 | `python -m pytest` | tests |
 

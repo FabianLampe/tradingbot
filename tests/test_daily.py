@@ -23,7 +23,7 @@ def frame(open_, close, days=DAYS, adj=1.0):
 def world(monkeypatch, tmp_path):
     files = {"SPY": frame([500, 500, 505, 505, 505], [500, 505, 505, 505, 505])}
     monkeypatch.setattr(daily.db, "read_prices", lambda s: files[s] if s in files else (_ for _ in ()).throw(FileNotFoundError(s)))
-    monkeypatch.setattr(daily, "_rate", lambda day: 0.0)
+    monkeypatch.setattr(daily, "rate", lambda day: 0.0)
     monkeypatch.setattr(calendar, "last_session", lambda now=None: DAYS[-1])
     free = Costs(fin_long=0, fin_short=0, etf_fee=0, lev_fee_2x=0, lev_fee_3x=0, index_bps=0, spread_mult=0)
     monkeypatch.setattr(settings, "load", lambda path: settings.Settings(Rules(), free, None, 1000.0))
@@ -160,6 +160,16 @@ def two(world, monkeypatch, tmp_path):
     for s, value in zip(strategies.ALL, (100.0, 1000.0)):
         paper.place_orders("2026-03-03", [order("A", value)], "vorher", s.account)
     return decided
+
+
+def test_a_guest_is_booked_but_never_planned(two):
+    paper.place_orders("2026-03-03", [order("A", 500.0)], "vorher", strategies.SONNET.account)
+    assert daily.held() == ("A",)                                                      # ordered shares need prices, too
+    daily.run(lambda m: None)
+    assert two == ["Bot", "Volles Risiko"] and paper.load_state(strategies.SONNET.account).equity == pytest.approx(1050)
+    assert daily.active() == list(strategies.ALL)                                      # no plan of its own yet
+    (daily.LIVE / strategies.SONNET.plan).write_text("{\"trade_day\": \"2026-03-03\"}")
+    assert daily.active() == [*strategies.ALL, strategies.SONNET]
 
 
 def test_every_strategy_trades_its_own_account(two):

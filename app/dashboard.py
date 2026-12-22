@@ -29,7 +29,7 @@ from src.portfolio.backtest import OUT, UNSEEN_FROM  # noqa: E402
 from src.portfolio.builder import HORIZON  # noqa: E402
 from src.portfolio.strategies import Strategy  # noqa: E402
 from src.runtime import paper  # noqa: E402
-from src.runtime.daily import LIVE  # noqa: E402
+from src.runtime.daily import LIVE, active, history  # noqa: E402
 from src.runtime.paper import CORE, LEVERED  # noqa: E402
 
 DAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
@@ -38,7 +38,8 @@ NOTE = {2: "▲▲ klar gut", 1: "▲ eher gut", 0: "● neutral", -1: "▼ eher
 SHORT = "Leerverkäufe"
 IDEA = {strategies.BOT.name: "Viele kleine Positionen, Käufe und Leerverkäufe",
         strategies.RISK.name: "Wenige große Einsätze, bis zu alles in einer Aktie"}
-COLOR = {strategies.BOT.name: "blue", strategies.RISK.name: "orange", "S&P 500": "grey"}          # the same on every page
+COLOR = {strategies.BOT.name: "blue", strategies.RISK.name: "orange", strategies.SONNET.name: "aqua",
+         "S&P 500": "grey"}                        # the same on every page
 ALL_IN = "Immer alles in die beste Aktie"          # variant of the backtest
 
 
@@ -65,6 +66,11 @@ def ranking() -> pd.DataFrame | None:
     """Today's ranking; `weight` = part of the chosen account in each share."""
     r = load(LIVE / "ranking.parquet")
     return None if r is None else r.assign(weight=r.get(chosen().share, 0.0))
+
+
+def capital(s: Strategy) -> float:
+    """Play money the account starts with."""
+    return settings.load(s.config).start_capital
 
 
 def result(s: Strategy, name: str):
@@ -153,7 +159,7 @@ def page_today() -> None:
         st.warning(f"Nicht alles war aktuell. {w}", icon="⚠️")
 
     a, m = paper.table("account", who.account), d["market"]
-    s = paper.load_state(who.account, settings.load(who.config).start_capital)
+    s = paper.load_state(who.account, capital(who))
     c = st.columns(5)
     c[0].metric("Übungskonto", euro(s.equity), percent(a["ret"].iloc[-1]) + " am letzten Tag" if len(a) else None)
     if len(a):
@@ -163,7 +169,7 @@ def page_today() -> None:
         c[1].metric("Seit Start", "–", help="Das Konto startet mit der nächsten Eröffnung.")
     c[2].metric("Marktrisiko", f"{m['beta']:.2f}-fach".replace(".", ","),
                 help="1,00-fach = das Konto schwankt mit dem Markt wie der S&P 500.")
-    part = paper.planned(who.account)
+    part = paper.planned(who.account, capital(who))
     loan = sum(part.values()) - 1
     c[3].metric("Gekaufte Aktien", percent(m["long"], False, 0), f"{percent(loan, False, 0)} auf Kredit" if loan > 0.005 else None,
                 delta_color="off", delta_arrow="off")
@@ -226,8 +232,13 @@ def page_today() -> None:
 
 def page_account() -> None:
     st.title("Depot")
-    db = chosen().account
-    s, t, a = paper.load_state(db), paper.table("trades", db), paper.table("account", db)
+    holdings(chosen())
+
+
+def holdings(who: Strategy) -> None:
+    """What an account holds, where its result comes from and what it has sold again."""
+    db = who.account
+    s, t, a = paper.load_state(db, capital(who)), paper.table("trades", db), paper.table("account", db)
     if not s.positions:
         st.info("Das Übungskonto hält noch nichts. Die ersten Orders werden nach dem nächsten Börsentag abgerechnet.")
         return
@@ -440,7 +451,7 @@ def page_result() -> None:
     who = chosen()
     st.subheader("Übungskonten mit echten Kursen")
     st.caption("Der einzige Test, bei dem Schummeln unmöglich ist: Jede Order steht vor der Eröffnung fest.")
-    own = {s.name: paper.table("account", s.account) for s in strategies.ALL}
+    own = {s.name: paper.table("account", s.account) for s in active()}
     own = {name: a for name, a in own.items() if len(a)}
     if own and max(map(len, own.values())) >= 2:
         curve = {}
@@ -736,7 +747,6 @@ def page_review() -> None:
     d = {"Käufe": long, SHORT: short, "ab der Hälfte des Kontos": big}.get(side, t)
     d = d[(d["symbol"] == sym) if sym else (d["main"] == main) if main != "alle" else slice(None)]
     if sym:
-        from src.runtime.daily import history
         q = history(sym)
         if q is not None:
             near = q["ac"][(q.index >= a - pd.Timedelta(days=60)) & (q.index < b + pd.Timedelta(days=60))]
@@ -819,8 +829,6 @@ def page_learned() -> None:
 
 def shadow(ki: pd.DataFrame) -> pd.DataFrame:
     """What happened after the language model's marks (it never influenced an order)."""
-    from src.data import calendar
-    from src.runtime.daily import history
     rows = []
     for r in ki.itertuples():
         h = history(r.symbol)
@@ -834,6 +842,58 @@ def shadow(ki: pd.DataFrame) -> pd.DataFrame:
     return d.groupby("Note")["ret"].agg(Aktien="size", danach="mean")
 
 
+def page_sonnet() -> None:
+    """The language model Claude Sonnet as a trader: seven replayed weeks, then its own paper account."""
+    who = strategies.SONNET
+    st.title("Sonnet handelt zum Vergleich")
+    st.markdown("Das Sprachmodell Claude Sonnet sieht dieselbe Rangliste, dieselben Nachrichten und dieselben Kurse wie der Bot, "
+                "entscheidet aber frei. Es startet wie die anderen mit 1.000 € Übungsgeld und zahlt dieselben Kosten.")
+    value, played = result(who, "vergleich.parquet"), result(who, "vergleich.json")
+    if value is not None and played is not None:
+        first, last = value.index[1], value.index[-1]                  # the first row is the money before the first opening
+        end = value.iloc[-1] / 1000 - 1
+        st.subheader(f"Nachgespielt: {first:%d.%m.} bis {last:%d.%m.%Y}")
+        order = sorted(value.columns, key=lambda x: -end[x])
+        luck, called = played["luck"], {"S&P 500": "der S&P 500", "Bot": "der Bot", "Volles Risiko": "„Volles Risiko“"}
+        st.markdown(f"Am besten schnitt **{called.get(order[0], order[0])}** ab ({euro(value[order[0]].iloc[-1])}), Sonnet kam auf "
+                    f"**{euro(value['Sonnet'].iloc[-1])}**, ohne Handelskosten {money(luck['own'])}. Mit denselben Beträgen in zufällig gezogenen Aktien "
+                    f"wären es ohne Handelskosten im Mittel {money(luck['mean'])} gewesen, meist zwischen {money(luck['low'])} und {money(luck['high'])}. "
+                    f"{percent(1 - luck['better'], False, 0)} der Zufallsdepots waren besser als Sonnet. Sieben Wochen sagen aber fast nichts darüber, wer auf Dauer besser ist.")
+        charts.show(charts.lines(value, {x: (COLOR[x], 2) for x in ("S&P 500", *(s.name for s in strategies.accounts()))}, 340), "sonnet")
+        st.dataframe(pd.DataFrame([{"": x, "Konto am Ende": euro(value[x].iloc[-1]), "Ergebnis": percent(end[x]),
+                                    "Größter Einbruch": percent(drop(value[x] / 1000)), "Orders": number(played["orders"][x]) if x in played["orders"] else "–"}
+                                   for x in order]), hide_index=True, height="content", column_config={
+            "": st.column_config.TextColumn(width=160),
+            **{c: st.column_config.TextColumn(alignment="right", width=130) for c in ("Konto am Ende", "Ergebnis", "Größter Einbruch", "Orders")}})
+        st.markdown("**Was Sonnet jede Woche entschieden hat**")
+        st.dataframe(pd.DataFrame([{
+            "day": pd.Timestamp(r["day"]), "own": r["own"], "index": r["index"], "why": r["why"],
+            "what": ", ".join(f"{TICKER.get(x, x)} {percent(v, v < 0, 0)}".replace(" ", "\u00a0") for x, v in r["target"].items())}
+            for r in played["rounds"]]),
+            hide_index=True, height="content", row_height=106, column_config={
+                "day": st.column_config.DateColumn("Eröffnung am", format="DD.MM.YYYY", width=95),
+                "own": st.column_config.NumberColumn("Woche", format="percent", width=65), "index": st.column_config.NumberColumn("S&P 500", format="percent", width=65),
+                "why": st.column_config.TextColumn("Begründung", width=430), "what": st.column_config.TextColumn("Depot (Anteil am Konto)", width=360)})
+        st.caption("Sonnet sah jeden Montagmorgen nur, was bis dahin bekannt war, und entschied einmal pro Woche. Der Bot darf jeden Tag "
+                   "umschichten. Sonnets Wissen endet im Oktober 2026, deshalb beginnt der Vergleich erst im November. Minus bedeutet Leerverkauf, ETF 3× ist der S&P-500-ETF mit dreifachem Hebel.")
+
+    plan = load(LIVE / who.plan)
+    if plan is None:
+        return
+    st.subheader("Eigenes Übungskonto mit echten Kursen")
+    o = paper.open_orders(who.account)
+    if len(o):
+        st.markdown(f"**Orders für die Eröffnung am {day_name(plan['trade_day'])}.** {plain(plan['why'])}")
+        called = company_names()
+        o = o.assign(name=[called.get(x, x) for x in o["symbol"]], symbol=[TICKER.get(x, x) for x in o["symbol"]], euro=o["value"].abs())
+        st.dataframe(o[["symbol", "name", "action", "euro", "reason"]], hide_index=True, height="content", row_height=66, column_config={
+            "symbol": st.column_config.TextColumn("Kürzel", width=70), "name": st.column_config.TextColumn("Firma", width=170),
+            "action": st.column_config.TextColumn("Was tun", width=120), "euro": st.column_config.NumberColumn("Betrag", format="euro", width=85),
+            "reason": st.column_config.TextColumn("Warum", width=560)})
+    holdings(who)
+    st.caption("Sonnet entscheidet nicht von allein. Ohne neuen Auftrag bleibt sein Depot, wie es ist, und wird jeden Abend bewertet.")
+
+
 # ------------------------------------------------------------------- app ----
 
 st.set_page_config(page_title="Trading-Bot", page_icon="📈", layout="wide")
@@ -845,6 +905,7 @@ page = st.navigation([
     st.Page(page_links, title="Einflussnetz", icon=":material/hub:", url_path="netz"),
     st.Page(page_result, title="Ergebnis", icon=":material/monitoring:", url_path="ergebnis"),
     st.Page(page_review, title="Rückblick", icon=":material/history:", url_path="rueckblick"),
+    st.Page(page_sonnet, title="Sonnet im Vergleich", icon=":material/compare_arrows:", url_path="sonnet"),
     st.Page(page_learned, title="Was die KI gelernt hat", icon=":material/school:", url_path="gelernt")])
 st.sidebar.radio("Strategie", [s.name for s in strategies.ALL], captions=[IDEA[s.name] for s in strategies.ALL], key="strategy")
 page.run()

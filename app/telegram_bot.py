@@ -18,7 +18,6 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from src.german import euro  # noqa: E402
-from src.portfolio import strategies  # noqa: E402
 from src.portfolio.strategies import Strategy  # noqa: E402
 from src.runtime import daily, notify, paper  # noqa: E402
 
@@ -39,8 +38,8 @@ def holdings(s: Strategy) -> str:
         f"{'Kauf' if v > 0 else 'Leer'}  {notify.LABEL.get(k, k)}  {euro(abs(v))}" for k, v in rows])
 
 
-def both(text) -> str:
-    return "\n\n".join(text(s) for s in strategies.ALL)
+def everyone(text) -> str:
+    return "\n\n".join(text(s) for s in daily.active())
 
 
 def main() -> None:
@@ -58,7 +57,7 @@ def main() -> None:
                 await update.message.reply_text(make()[:4000])
         return handler
 
-    for name, make in {"heute": lambda: both(today), "depot": lambda: both(holdings), "konto": lambda: both(notify.account_text),
+    for name, make in {"heute": lambda: everyone(today), "depot": lambda: everyone(holdings), "konto": lambda: everyone(notify.account_text),
                        "hilfe": lambda: HELP, "start": lambda: HELP}.items():
         app.add_handler(CommandHandler(name, answer(make)))
     print("Telegram-Bot läuft (Strg+C beendet ihn)")

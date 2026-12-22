@@ -6,8 +6,8 @@
 
 | Uhrzeit in Deutschland | Was passiert |
 |---|---|
-| 14:31, an Börsentagen | **Morgenlauf**, etwa 8 Minuten: Nachrichten der Nacht lesen, 1.500 Firmen bewerten, für beide Übungskonten die Orders für die Eröffnung um 15:30 Uhr aufschreiben |
-| 22:45, an Börsentagen | **Abendlauf**: Orders zu den echten Eröffnungskursen abrechnen, beide Konten bewerten, vorläufigen Plan für morgen machen |
+| 14:31, an Börsentagen | **Morgenlauf**, etwa 8 Minuten: Nachrichten der Nacht lesen, 1.500 Firmen bewerten, für beide Strategien die Orders für die Eröffnung um 15:30 Uhr aufschreiben |
+| 22:45, an Börsentagen | **Abendlauf**: Orders zu den echten Eröffnungskursen abrechnen, alle Konten bewerten, vorläufigen Plan für morgen machen |
 | Samstag, 10:00 | **Wochenlauf**, etwa 10 Minuten: neue Börsenkürzel und Firmen übernehmen, selten gehandelte Aktien nachladen |
 
 - Die Uhrzeiten richten sich nach New York. In den Wochen, in denen die Zeitumstellung in den USA und in Europa auseinanderliegt, ist alles eine Stunde früher.
@@ -27,6 +27,20 @@ Beide benutzen dieselbe Rangliste und starten mit 1.000 €. Im Dashboard schalt
 | **Volles Risiko** | meist 1 bis 4 Käufe, bis zu 100 % des Kontos in einer Aktie, keine Leerverkäufe, dazu der Index mit Hebel, auch auf Kredit | `config/risiko.yaml` | `data/journal/paper_risiko.sqlite` |
 
 Wer an einer der beiden Dateien etwas ändert, ändert mitten im Test die Regeln. Das Ergebnis des Übungskontos sagt dann nichts mehr aus.
+
+### Sonnet zum Vergleich
+
+Das Sprachmodell Claude Sonnet hat ein drittes Übungskonto (`data/journal/paper_sonnet.sqlite`). Der Bot rechnet es jeden Abend mit ab, entscheidet dort aber nichts. Ohne neuen Auftrag bleibt das Depot, wie es ist.
+
+Für eine neue Entscheidung in Claude Code im Ordner des Bots schreiben: „Lass Sonnet mit `scripts/sonnet.py` neu entscheiden.“ Das verbraucht etwas vom eigenen Claude-Kontingent. Dahinter stecken drei Befehle:
+
+| Befehl | Zweck |
+|---|---|
+| `python scripts/sonnet.py lage` | Konto, Markt, Rangliste und Nachrichten ansehen |
+| `python scripts/sonnet.py info NVDA MSFT` | mehr zu einzelnen Firmen |
+| `python scripts/sonnet.py handeln auftrag.json` | Entscheidung für die nächste Eröffnung abgeben, spätestens um 15:27 Uhr |
+
+Grenzen: Käufe zusammen höchstens 160 % des Kontos, Leerverkäufe höchstens 100 %, alles zusammen höchstens 300 %, wobei der dreifach gehebelte ETF dreifach zählt.
 
 ### Zweitmeinung des Sprachmodells
 
@@ -64,8 +78,9 @@ Der Bot darf nur an **einem** Ort laufen. Zwei Kopien führen verschiedene Übun
 |---|---|---|
 | `data/journal/paper.sqlite` | Übungskonto „Bot“: alle Orders, Käufe, Verkäufe, Kontostände, dazu die Noten des Sprachmodells für beide Konten | **ja** |
 | `data/journal/paper_risiko.sqlite` | Übungskonto „Volles Risiko“ | **ja** |
+| `data/journal/paper_sonnet.sqlite`, `data/results/sonnet/` | Übungskonto von Sonnet und die nachgespielten sieben Wochen | **ja** |
 | `data/news/live.parquet` | selbst gesammelte Schlagzeilen, sonst nirgends zu bekommen | **ja** |
-| `config/bot.yaml`, `config/risiko.yaml`, `.env` | Einstellungen und Schlüssel | **ja** |
+| `config/`, `.env` | Einstellungen und Schlüssel | **ja** |
 | `data/journal/bot.log` | was wann gelaufen ist, samt Fehlern | nein |
 | der Rest von `data/` | Kurse, Bilanzen, Archive | nein, `python scripts/build_history.py` baut ihn neu |
 
