@@ -47,7 +47,7 @@ In 7 von 12 Jahren lag der Bot vorn. Ohne das Jahr 2021 läge er insgesamt hinte
 
 ## Die einzelnen Entscheidungen
 
-Von 2015 bis zum 18.12.2025 hat der Bot in der Rückrechnung 2.222-mal gekauft und 1.438-mal leerverkauft. Jede Entscheidung steht mit Prognose, Gründen und Ergebnis im Dashboard unter „Rückblick“.
+Von 2015 bis zum 18.12.2025 hat der Bot in der Rückrechnung 2.222-mal gekauft und 1.438-mal leerverkauft. Jede Entscheidung steht mit Prognose, Gründen und Ergebnis im Dashboard unter „Rückblick“, dazu das Konto und das Portfolio am Ende jedes Jahres.
 
 | | richtig gelegen | zufällig gewählte Aktien |
 |---|---|---|
@@ -57,7 +57,8 @@ Von 2015 bis zum 18.12.2025 hat der Bot in der Rückrechnung 2.222-mal gekauft u
 - **Die Käufe sind etwas besser als Raten, die Leerverkäufe nicht.**
 - **Häufigster Hauptgrund** waren bei Käufen die Nachrichten (48 %), bei Leerverkäufen die Quartalszahlen (29 %) und die Nachrichten (25 %).
 - **Die Reihenfolge der Prognosen stimmt im Mittel, aber der Unterschied ist klein.** Das Zehntel mit der besten Prognose lief in 40 Börsentagen 0,37 % besser als vergleichbare Aktien (Prognose: 0,31 %), das schlechteste 0,68 % schlechter (Prognose: 0,90 %). In drei von elf Jahren war es umgekehrt: 2016, 2020 und 2024.
-- **Aus 1.000 € wurden bis Dezember 2025 rund 4.740 €.** Davon brachte der Index mit Hebel 4.632 €, die Käufe brachten 1.021 €. Die Leerverkäufe kosteten 649 €, Handelskosten und Zinsen 1.269 €.
+- **Aus 1.000 € wurden bis zum 18.12.2025 4.735 €, mit dem S&P 500 wären es 3.948 € gewesen.** Davon brachte der Index mit Hebel 4.632 €, die Käufe brachten 1.021 €. Die Leerverkäufe kosteten 649 €, Handelskosten und Zinsen 1.269 €.
+- **Im Portfolio lagen am 18.12.2025** 25 gekaufte Aktien für 1.359 €, der S&P-500-ETF mit 3-fachem Hebel für 2.701 € und 2.431 € Bargeld. Davon gehen 1.755 € für 25 leerverkaufte Aktien ab, die der Bot zurückkaufen muss.
 
 ## Wie sicher ist der Vorsprung?
 
@@ -65,7 +66,7 @@ Er beträgt 1,9 Punkte pro Jahr. Mischt man die Jahre zufällig neu, liegt er in
 
 Auch ein einzelnes Testjahr sagt wenig: Der Abstand zwischen Bot und Index schwankt von Jahr zu Jahr um mehr als 10 Punkte.
 
-Wie viel reiner Zufall mitspielt, zeigen 20 Wiederholungen mit kaum merklich anderen Punktzahlen (2 % ihrer üblichen Streuung). Am Rand der Listen kommen dann andere Aktien zum Zug. Heraus kommen 14,1 bis 15,8 % pro Jahr für 2015 bis 2025 und 8,0 bis 13,2 % für das letzte Jahr.
+Wie viel reiner Zufall mitspielt, zeigen 20 Wiederholungen mit kaum merklich anderen Punktzahlen (2 % ihrer üblichen Streuung). Am Rand der Listen kommen dann andere Aktien zum Zug. Heraus kommen 14,1 bis 15,8 % pro Jahr für 2015 bis 2025 und 8 bis 13 % für das letzte Jahr.
 
 ## Was bringt was?
 

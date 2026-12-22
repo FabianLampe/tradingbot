@@ -44,7 +44,7 @@ No account or API key is needed. Optional settings (phone messages, language mod
 |---|---|
 | `start.bat` | starts scheduler and dashboard on Windows; that is all you need |
 | `python scripts/scheduler.py` | runs everything at the right time and catches up on missed runs |
-| `streamlit run app/dashboard.py` | dashboard on http://localhost:8501: today's orders, the account, and every trade since 2015 with its reasons |
+| `streamlit run app/dashboard.py` | dashboard on http://localhost:8501: today's orders, the account, and what 1,000 € would have become since 2015: profit, portfolio, and every trade with its reasons |
 | `python scripts/run_premarket.py` | morning run by hand: orders for the next opening |
 | `python scripts/run_daily.py` | evening run by hand: settles the day at real prices |
 | `python -m app.telegram_bot` | answers questions on Telegram |

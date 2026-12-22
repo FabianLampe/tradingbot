@@ -147,7 +147,11 @@ def run(x, r: ranking.Ranking, r_without: ranking.Ranking, out: Path = OUT) -> d
     pd.DataFrame({"date": x.m.days[start + t], "symbol": np.array(x.m.ids)[j],
                   "weight": weights[t, j]}).to_parquet(out / "positions.parquet", index=False)
     n = len(daily[MAIN])                                     # the last opening has no return yet
-    review.trades(x, r, score, weights[:n], daily[MAIN]["equity"].to_numpy(), start, rules).to_parquet(out / "trades.parquet", index=False)
+    trades = review.trades(x, r, score, weights[:n], daily[MAIN]["equity"].to_numpy(), start, rules)
+    trades.to_parquet(out / "trades.parquet", index=False)
+    days = daily[MAIN].index
+    ends = {*pd.Series(range(n), days).groupby(days.year).last(), int(days.searchsorted(pd.Timestamp(UNSEEN_FROM))) - 1}
+    review.portfolio(x, weights[:n], daily[MAIN], start, rules, trades, sorted(ends)).to_parquet(out / "portfolio.parquet", index=False)
     review.forecast_check(x, r, score, start).to_parquet(out / "forecast.parquet", index=False)
     (out / "summary.json").write_text(json.dumps(s, ensure_ascii=False, indent=1, default=float), encoding="utf-8")
     return s

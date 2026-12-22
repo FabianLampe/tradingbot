@@ -69,6 +69,27 @@ def test_the_gains_of_all_positions_add_up_to_the_result(market, signal, ranking
     assert abs((d["right"] - d["guess"]).mean()) < 0.08 and d["guess"].between(0, 1).all()
 
 
+def test_the_portfolio_adds_up_to_the_account(market, signal, ranking):
+    """Trading only on Mondays: on the other days the next morning's positions must have exactly the value shown."""
+    score, rules = ranking.alpha(np.ones(market.shape, np.float32), review.HORIZON), Rules()
+    res = simulator.simulate(market, score, signal[1], signal[2], START, STOP, Costs(), rules, weekday=0, rf=np.zeros(len(market.days)))
+    n, x, equity = len(res.daily), look(market, signal), res.daily["equity"].to_numpy()
+    w = res.weights[:n]
+    d = review.trades(x, ranking, score, w, equity, START, rules)
+    quiet = [k for k in range(100, 115) if res.daily["traded"].iloc[k + 1] == 0][:5]
+    p = review.portfolio(x, w, res.daily, START, rules, d, [*quiet, n - 1])
+    np.testing.assert_allclose(p.groupby("date")["value"].sum(), equity[[*quiet, n - 1]])
+    for k in quiet:
+        now = p[(p["date"] == res.daily.index[k]) & p["symbol"].notna()].set_index("symbol")["value"]
+        then = pd.Series(w[k + 1] * equity[k], market.ids)
+        np.testing.assert_allclose(now.sort_index(), then[then != 0].sort_index(), rtol=1e-5)
+    last, still = p[(p["date"] == res.daily.index[-1]) & p["symbol"].notna()].set_index("symbol"), d[d["closed"].isna()].set_index("symbol")
+    assert set(last.index) == set(still.index) and (last["kind"] == "Kauf").eq(still["long"].reindex(last.index)).all()
+    np.testing.assert_allclose(last["gain"], still["gain"].reindex(last.index), atol=1e-9)
+    etf = p[p["kind"] == "ETF"].groupby("date")[["value", "acts_like"]].sum()
+    assert (etf["acts_like"] >= etf["value"] - 1e-12).all() and etf["value"].max() > 0
+
+
 def test_the_reasons_know_nothing_of_the_future(market, signal, ranking):
     d, _, _, _ = played(market, signal, ranking)
     cut = START + 120

@@ -70,15 +70,20 @@ def why_closed(long: bool, was: pd.Series, now: pd.Series, fact: pd.Series, frie
     return f"{move}: {'; '.join(text)}" if text else move
 
 
+def _book(m, weights: np.ndarray, equity: np.ndarray, start: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """At every opening: price and gain so far of each share, and the value of the account (1 = starting capital)."""
+    last = pd.DataFrame(m.ac).ffill().to_numpy()
+    price = np.where(np.isfinite(m.ao), m.ao, last).astype(np.float64)[start:start + len(weights) + 1]
+    worth = np.r_[1.0, equity]
+    gain = np.nan_to_num(weights * (price[1:] / price[:-1] - 1)) * worth[:-1, None]
+    return price, np.vstack([np.zeros((1, gain.shape[1])), np.cumsum(gain, axis=0)]), worth
+
+
 def trades(x, r: Ranking, score: np.ndarray, weights: np.ndarray, equity: np.ndarray, start: int, rules: Rules) -> pd.DataFrame:
     """One row per position. `weights` [day, company] begin at row `start` of the market,
     `equity` is the value of the account after each of these days (1 = start)."""
     m, n = x.m, len(weights)
-    last = pd.DataFrame(m.ac).ffill().to_numpy()
-    price = np.where(np.isfinite(m.ao), m.ao, last).astype(np.float64)[start:start + n + 1]
-    worth = np.r_[1.0, equity[:-1]][:, None]                 # of the account at the opening of the day
-    gain = np.nan_to_num(weights * (price[1:] / price[:-1] - 1)) * worth
-    gain = np.vstack([np.zeros((1, gain.shape[1])), np.cumsum(gain, axis=0)])
+    price, gain, _ = _book(m, weights, equity, start)
     j, a, b = runs(weights)
     done = b < n
     t0, t1 = start + a, start + b
@@ -107,6 +112,34 @@ def trades(x, r: Ranking, score: np.ndarray, weights: np.ndarray, equity: np.nda
         "why_closed": [why_closed(long[k], was.iloc[k], now.iloc[k], f1.iloc[k], _friends(x, t1[k], j[k]), rules)
                        if done[k] else "" for k in range(len(j))]})
     return pd.concat([d, points.add_prefix("g:").astype(np.float32)], axis=1).sort_values(["opened", "rank"]).reset_index(drop=True)
+
+
+def portfolio(x, weights: np.ndarray, daily: pd.DataFrame, start: int, rules: Rules, done: pd.DataFrame, ends: list[int]) -> pd.DataFrame:
+    """Everything the account held after the days in the rows `ends`, valued at the next opening.
+
+    `done` is the result of trades(). Amounts are fractions of the starting capital and add up to the
+    value of the account: shares sold short are a debt, the money from their sale is part of the cash.
+    """
+    m, out = x.m, []
+    price, gain, worth = _book(m, weights, daily["equity"].to_numpy(), start)
+    index = m.bench["ao"].to_numpy(np.float64)[start:]
+    for k in ends:
+        j, a, b = runs(weights[:k + 1])
+        j, a = j[b == k + 1], a[b == k + 1]                  # still held
+        d = pd.DataFrame({"symbol": np.array(m.ids)[j], "opened": m.days[start + a],
+                          "value": weights[k, j] * worth[k] * price[k + 1, j] / price[k, j],
+                          "gain": gain[k + 1, j] - gain[a, j], "move": price[k + 1, j] / price[a, j] - 1})
+        d = d.merge(done[["symbol", "opened", "name", "sector", "long", "why"]], on=["symbol", "opened"], how="left")
+        d["kind"] = np.where(d.pop("long"), "Kauf", "Leerverkauf")
+        d["acts_like"] = d["value"]
+        i = index[k + 1] / index[k] - 1
+        plain = daily["x1"].iloc[k] * worth[k] * (1 + i)
+        levered = daily["x2"].iloc[k] / rules.lever * worth[k] * max(1 + rules.lever * i, 0.0)
+        rest = pd.DataFrame({"kind": ["ETF", "ETF", "Bargeld"], "value": [plain, levered, worth[k + 1] - d["value"].sum() - plain - levered],
+                             "name": ["S&P-500-ETF", f"S&P-500-ETF mit {rules.lever:.0f}-fachem Hebel", "Bargeld"],
+                             "acts_like": [plain, levered * rules.lever, 0.0]})
+        out.append(pd.concat([d, rest]).assign(date=daily.index[k]))
+    return pd.concat(out, ignore_index=True)
 
 
 def forecast_check(x, r: Ranking, score: np.ndarray, start: int) -> pd.DataFrame:
