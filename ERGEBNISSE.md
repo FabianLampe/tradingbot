@@ -158,6 +158,7 @@ Bei der zweiten Prüfung am 22. Dezember 2026 fielen rund 20 Fehler auf, die den
 - **SEC-Berichte kamen zu spät an.** Der Bot las ihre Uhrzeit als New Yorker Zeit, sie steht aber in Weltzeit. Jedes dritte Quartalsergebnis hätte er erst einen Tag später benutzt.
 - **Fehlende Kurse.** Lieferte Yahoo einen Kurs zu spät, verfiel die Order, und eine gehaltene Aktie wäre verkauft worden. Jetzt wartet der Bot.
 - **Wiederholte Schlagzeilen** zählten im Alltag anders als in der Rückrechnung.
+- **Kleine Zufallsunterschiede.** Zwei Läufe mit denselben Daten ergaben nicht genau dieselben Punktzahlen, weil die Grafikkarte jedes Mal anders rundete. Jetzt sind sie gleich.
 - **Abgebrochene Läufe** konnten halb geschriebene Dateien hinterlassen oder wurden nicht nachgeholt.
 - **Speicher.** Der Zeitplaner hielt nach jedem Lauf bis zu 9 GB fest. Jetzt läuft jeder Lauf als eigenes Programm und gibt alles wieder frei.
 

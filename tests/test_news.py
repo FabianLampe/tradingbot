@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from src import machine
 from src.data import insiders, news_archive, news_live, sec_events
 from src.features import news_features, text_rules
 from src.features.text_rules import labels, rule_bits, target_move
@@ -119,3 +120,18 @@ def test_an_unreadable_insider_report_is_fetched_again(monkeypatch, tmp_path):
     asked.clear()
     assert insiders.update(pd.Timestamp("2026-12-03"), log=None) == 1 and set(insiders.load()["accession_no"]) == {"old", "good", "bad"}
     assert asked == ["bad.txt"]                                                                   # the others are not read twice
+
+
+def test_same_news_give_the_same_sums_every_time():
+    """The graphics card used to add in a different order each time, which moved scores and could swap shares."""
+    torch = pytest.importorskip("torch")
+    g = torch.Generator().manual_seed(1)
+    rows, where = torch.randn(200_000, 64, generator=g).to(machine.device()), torch.randint(0, 5_000, (200_000,), generator=g).to(machine.device())
+
+    def once():
+        with machine.fixed_order():
+            return torch.zeros(5_000, 64, device=rows.device).index_add_(0, where, rows)
+
+    first = once()
+    assert all(torch.equal(first, once()) for _ in range(5))
+    assert not torch.are_deterministic_algorithms_enabled()

@@ -105,9 +105,9 @@ def news_graph(m: Market, news: pd.DataFrame, min_links: float = 2.0) -> Graph:
     for a in starts:
         lo, hi = np.searchsorted(t, [a - WINDOW, a])
         c = torch.zeros(N * N, device=dev)
-        c.index_add_(0, code[lo:hi], w[lo:hi])
-        # rounded, because a GPU adds in random order and the last digits differ
-        c = torch.round(c.reshape(N, N), decimals=3)
+        with machine.fixed_order():
+            c.index_add_(0, code[lo:hi], w[lo:hi])
+        c = torch.round(c.reshape(N, N), decimals=3)           # sums that are equal on paper are equal here too
         c = torch.where(c >= min_links, c, torch.zeros_like(c))
         s = c.sum(1).sqrt()
         c = c / (s[:, None] * s[None, :]).clamp_min(1e-9)      # famous names link to everybody
@@ -145,8 +145,9 @@ def blend(graphs: list[Graph], weights: list[float], k: int = 20) -> Graph:
     out = []
     for b in range(len(graphs[0].starts)):
         c = torch.zeros((N, N), device=dev)
-        for g, wt in zip(graphs, weights):
-            c.scatter_add_(1, torch.from_numpy(g.idx[b]).to(dev).long(), wt * torch.from_numpy(g.w[b]).to(dev))
+        with machine.fixed_order():
+            for g, wt in zip(graphs, weights):
+                c.scatter_add_(1, torch.from_numpy(g.idx[b]).to(dev).long(), wt * torch.from_numpy(g.w[b]).to(dev))
         out.append(_top(c, k))
     return _stack("blend", graphs[0].starts, out)
 

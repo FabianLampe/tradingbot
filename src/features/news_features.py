@@ -88,10 +88,11 @@ def aggregate(m: Market, news: pd.DataFrame, store: EncodedStore | None = None) 
     fl = np.stack([np.bincount(inv, flags[:, k], len(uniq)) for k in range(flags.shape[1])], 1)
     dev = machine.device()
     emb = torch.zeros((len(uniq), EMB_DIM), device=dev)
-    for a in range(0, len(pos), 400_000):
-        sl = slice(a, a + 400_000)
-        e = torch.from_numpy(store.emb[pos[sl]]).to(dev).float() * torch.from_numpy(w[sl]).to(dev)[:, None]
-        emb.index_add_(0, torch.from_numpy(inv[sl]).to(dev), e)
+    with machine.fixed_order():
+        for a in range(0, len(pos), 400_000):
+            sl = slice(a, a + 400_000)
+            e = torch.from_numpy(store.emb[pos[sl]]).to(dev).float() * torch.from_numpy(w[sl]).to(dev)[:, None]
+            emb.index_add_(0, torch.from_numpy(inv[sl]).to(dev), e)
     emb /= torch.from_numpy(wsum.astype(np.float32)).to(dev)[:, None]
     return NewsDays(
         t=(uniq // N).astype(np.int64), j=(uniq % N).astype(np.int64),

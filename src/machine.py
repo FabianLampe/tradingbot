@@ -7,6 +7,7 @@ block it ever used: encoding headlines grew to 14.5 of 16 GB although it needs 1
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
 from functools import lru_cache
 
 GPU_GB = 8.0
@@ -21,6 +22,19 @@ def device() -> str:
     total = torch.cuda.get_device_properties(0).total_memory
     torch.cuda.set_per_process_memory_fraction(min(1.0, GPU_GB * 2 ** 30 / total))
     return "cuda"
+
+
+@contextmanager
+def fixed_order():
+    """The graphics card adds numbers in any order, so the last digits differ from run to run. In here it does not:
+    the same data has to give the same orders every time."""
+    import torch
+    before = torch.are_deterministic_algorithms_enabled()
+    torch.use_deterministic_algorithms(True)
+    try:
+        yield
+    finally:
+        torch.use_deterministic_algorithms(before)
 
 
 def free_gpu() -> None:
