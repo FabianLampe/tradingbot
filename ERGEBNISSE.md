@@ -1,6 +1,6 @@
 # Ergebnisse
 
-Stand: 22. Dezember 2026. Alle Zahlen enthalten Handelskosten und Zinsen, aber keine Steuern und keine Wechselkurse.
+Stand: 22. Dezember 2026. Alle Zahlen enthalten Handelskosten und Zinsen, aber keine Wechselkurse. Steuern stehen nur im Abschnitt „Nach Steuern“.
 
 ## Das Wichtigste
 
@@ -11,6 +11,7 @@ Stand: 22. Dezember 2026. Alle Zahlen enthalten Handelskosten und Zinsen, aber k
 - **Der größte Teil des Gewinns stammt aus dem Index mit Hebel**, nicht aus der Auswahl einzelner Aktien.
 - **Große Einsätze machten es von 2015 bis 2025 nicht besser, nur riskanter.** Die zweite Strategie „Volles Risiko“ darf alles in eine einzige Aktie stecken: 14,6 % pro Jahr, im schlimmsten Fall −36 %. Ihr gutes letztes Jahr (+21,1 %) hing an drei Aktien.
 - **Das Sprachmodell Sonnet handelte zum Vergleich mit und war nicht besser.** In sieben Wochen verlor es 11,4 %, der Bot 9,9 %, der S&P 500 3,4 %.
+- **Was den Bot verbessern könnte**, steht mit Zahlen im Abschnitt „Vorschläge“. Eingebaut ist davon noch nichts.
 
 ## Wie getestet wurde
 
@@ -89,6 +90,8 @@ Die Regeln standen vor dem Test des letzten Jahres fest, die erste Zahl gilt (Au
 - **Mit zusätzlich 100 € im Monat** wären aus 14.200 € Einzahlungen 35.235 € geworden, etwas weniger als mit dem S&P 500 (35.350 €) und mit dem Bot (38.932 €). Zwischendurch waren einmal 12.758 € Gewinn wieder weg.
 - **Mehr Hebel auf den breiten Bot brachte in der Rückrechnung mehr als große Einzelwetten**: Stufe 2,5 kam auf 16,6 % pro Jahr bei höchstens −26,8 %, Stufe 3,0 auf 17,1 % bei −28,8 %. Seit 1951 gerechnet hat so viel Hebel aber kaum mehr Ertrag und viel größere Einbrüche gebracht (siehe unten).
 
+- **Sie kann etwas mehr Geld einsetzen, als im Konto liegt.** Gehaltene Aktien passt sie erst an, wenn sie deutlich vom Ziel abweichen. An gut einem Viertel der Tage steckten deshalb mehr als 100 % in Aktien, höchstens 126 %. Mit dem Index zusammen waren es im Mittel 121 %, höchstens 142 % des Kontos. Die Zinsen dafür sind eingerechnet.
+
 Ob sie etwas taugt, zeigt ihr eigenes Übungskonto. Es startet am 23. Dezember 2026 mit 1.000 €.
 
 ## Sonnet zum Vergleich
@@ -107,6 +110,56 @@ Das Sprachmodell Claude Sonnet 5.6 bekam jeden Montagmorgen dieselbe Rangliste, 
 - **Sieben Wochen beweisen nichts**, weder gegen Sonnet noch gegen den Bot.
 
 Ab dem 23. Dezember 2026 läuft Sonnet mit einem eigenen Übungskonto weiter: zwei Drittel des Geldes in acht Aktien, ein Drittel im S&P 500, etwas davon mit Hebel, kein Kredit. Entschieden wurde am Abend vorher mit den Kursen vom 21. Dezember. Von allein entscheidet Sonnet nicht neu. Alles dazu steht im Dashboard unter „Sonnet im Vergleich“.
+
+## Vorschläge
+
+Was den Bot besser machen könnte, gerechnet nur mit den Jahren 2015 bis 2025. Weil dafür noch einmal rund 50 Varianten an denselben Jahren ausprobiert wurden, kann eine gute Zahl hier auch Glück sein. Jede Zahl ist das Mittel aus vier Rechnungen mit kaum merklich anderen Punktzahlen, deshalb steht der Bot hier bei 14,8 statt 15,3 %.
+
+| | pro Jahr | größter Verlust |
+|---|---|---|
+| S&P 500 | 13,4 % | −32,0 % |
+| **Bot, wie er ist** | **14,8 %** | **−24,9 %** |
+| Marktrisiko Stufe 3,0 statt 2,0 | 17,0 % | −28,4 % |
+| Bot und Gold, wenn es im Aufwärtstrend ist | 17,2 % | −26,6 % |
+| Bot und immer Gold | 18,2 % | −25,7 % |
+| **Stufe 3,0 und Gold im Aufwärtstrend** | **19,4 %** | **−30,0 %** |
+| Stufe 3,0 und immer Gold | 20,4 % | −30,8 % |
+| nur einmal pro Woche handeln, je nach Wochentag | 13,5 bis 15,8 % | −26 bis −30 % |
+| Stufe 3,0, Gold im Aufwärtstrend, nur montags handeln | 18,4 % | −33,3 % |
+| 15 statt 25 Aktien je Seite | 16,5 % | −26,4 % |
+| 40 statt 25 Aktien je Seite | 15,7 % | −25,6 % |
+| halb so viele Leerverkäufe | 14,8 % | −32,8 % |
+| „Volles Risiko“ nur einmal pro Woche | 7,1 % | −44,4 % |
+
+1. **Mehr Marktrisiko.** Das ist der einfachste Weg zu mehr Ertrag, kostet in einer langen Krise aber viel (siehe „Was nicht funktioniert hat“).
+2. **Gold als zweites Standbein.** Gold fällt oft nicht gleichzeitig mit Aktien. Fast der ganze Vorteil stammt aber aus dem Jahr 2025. Bei der Gegenprobe mit dem Index half Gold von 2006 bis 2014 (16,1 statt 12,7 % pro Jahr) und schadete von 2011 bis 2018 (13,7 statt 14,8 %).
+3. **Bessere Daten.** Nachrichten von 2024 fehlen fast ganz, Gewinnschätzungen von Analysten fehlen überall. Hier liegt vermutlich mehr als in weiteren Einstellungen, ausgerechnet ist es nicht.
+4. **Seltener handeln.** Einmal pro Woche brachte im Mittel gleich viel, bei einem Drittel weniger Umschichtungen und etwas tieferen Einbrüchen. Mehr Gewinn bringt es nicht, es lohnt sich nur, wenn jemand die Orders von Hand nachbaut. Für „Volles Risiko“ ist es schlecht.
+
+**Nichts bringen**: Anleihen und Rohstoffe auf Kredit, weniger Leerverkäufe, Aktien doppelt so lange halten (14,5 %). Dass sowohl 15 als auch 40 Aktien besser aussehen als 25, zeigt, wie viel Zufall in solchen Unterschieden steckt.
+
+Am sinnvollsten wäre, die ersten beiden Vorschläge als eigenes Übungskonto mitlaufen zu lassen. Die Regeln der laufenden Konten bleiben, wie sie sind, sonst sagt deren Ergebnis nichts mehr aus.
+
+## Nach Steuern
+
+Der Bot muss fast jeden Gewinn im selben Jahr versteuern, ein gewöhnlicher ETF erst beim Verkauf und nur zu 70 %. Vereinfacht gerechnet für Januar 2015 bis Dezember 2025 mit 26,375 % Steuer und 1.000 € Freibetrag im Jahr:
+
+| | vor Steuern | nach Steuern |
+|---|---|---|
+| **1.000 € und 100 € im Monat, 14.200 € eingezahlt** | | |
+| Bot | 38.932 € | 33.245 € |
+| Volles Risiko | 35.235 € | 30.334 € |
+| S&P-500-ETF | 35.350 € | 31.709 € |
+| **1.000 € auf einmal** | | |
+| Bot | 4.735 € | 4.563 € |
+| Volles Risiko | 4.446 € | 4.421 € |
+| S&P-500-ETF | 3.948 € | 3.667 € |
+| **20.000 € auf einmal** | | |
+| Bot | 94.697 € | 70.003 € |
+| Volles Risiko | 88.911 € | 65.815 € |
+| S&P-500-ETF | 78.959 € | 68.337 € |
+
+Bei 1.000 € fängt der Freibetrag fast alles ab. Je mehr Geld im Konto ist, desto kleiner wird der Vorsprung des Bots, und „Volles Risiko“ fällt hinter den einfachen ETF zurück. Nicht enthalten sind die Vorabpauschale beim ETF und die Regel, dass Verluste aus Aktien nur mit Gewinnen aus Aktien verrechnet werden.
 
 ## Wie sicher ist der Vorsprung?
 
