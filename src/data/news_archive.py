@@ -172,7 +172,7 @@ def reflag() -> int:
     return changed
 
 
-def load() -> pd.DataFrame:
+def load(columns: list[str] | None = None) -> pd.DataFrame:
     if not ARCHIVE.exists():
-        return build()
-    return pd.read_parquet(ARCHIVE)
+        build()
+    return pd.read_parquet(ARCHIVE, columns=columns)

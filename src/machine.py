@@ -6,6 +6,7 @@ block it ever used: encoding headlines grew to 14.5 of 16 GB although it needs 1
 """
 from __future__ import annotations
 
+import gc
 import os
 from contextlib import contextmanager
 from functools import lru_cache
@@ -37,8 +38,13 @@ def fixed_order():
         torch.use_deterministic_algorithms(before)
 
 
-def free_gpu() -> None:
+def free_memory() -> None:
+    """Give back what is no longer used. PyTorch and Arrow keep it for later otherwise, and on Windows
+    the memory of the graphics card counts as well."""
+    import pyarrow as pa
     import torch
+    gc.collect()
+    pa.default_memory_pool().release_unused()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
 

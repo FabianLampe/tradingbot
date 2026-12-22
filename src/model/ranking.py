@@ -76,8 +76,8 @@ def rank_companies(tab: Table, y: dict[int, np.ndarray], ok: np.ndarray, days: p
                    without: tuple[str, ...] = ()) -> Ranking:
     """`without`: groups or single signals to leave out (to measure what they contribute)."""
     T = tab.shape[0]
-    col = {n: i for i, n in enumerate(tab.names) if n not in without}
-    prior = {g: {f: w for f, w in fs.items() if f in col} for g, fs in PRIOR.items() if g not in without}
+    known = set(tab.names) - set(without)
+    prior = {g: {f: w for f, w in fs.items() if f in known} for g, fs in PRIOR.items() if g not in without}
     judge = {}
     for s, h in JUDGE.items():
         seen = ok & np.isfinite(y[h])
@@ -101,11 +101,12 @@ def rank_companies(tab: Table, y: dict[int, np.ndarray], ok: np.ndarray, days: p
         s = speed(g)
         h = JUDGE[s]
         v = np.zeros(len(tab.t), np.float32)
-        records = {f: history(np.sign(w) * tab.x[:, col[f]], s) for f, w in fs.items()}
+        x = {f: tab.column(f) for f in fs}
+        records = {f: history(np.sign(w) * x[f], s) for f, w in fs.items()}
         for a, i, j in zip(starts, bounds[:-1], bounds[1:]):
             for f, w in fs.items():
                 k = trust(records[f], a, h)
-                v[i:j] += w * k * tab.x[i:j, col[f]]
+                v[i:j] += w * k * x[f][i:j]
                 log.append((days[a], g, f, w, k))
         v = _standardise(v, tab.t, T)
         rec = history(v, s)

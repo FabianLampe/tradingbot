@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -44,22 +45,37 @@ def text_keys(texts) -> np.ndarray:
     return np.fromiter((text_key(t) for t in texts), dtype=np.int64, count=len(texts))
 
 
+def _on_disk(path: Path, name: str) -> np.ndarray:
+    """One array of a file written by np.savez, without loading it: Windows fetches the parts that are looked at."""
+    with zipfile.ZipFile(path) as z:
+        entry = z.getinfo(name + ".npy")
+        with z.open(entry) as f:
+            np.lib.format.read_magic(f)
+            shape, _, dtype = np.lib.format.read_array_header_1_0(f)
+            head = f.tell()
+    with path.open("rb") as f:
+        f.seek(entry.header_offset + 26)                 # here stand the lengths of the name and of the extra field
+        start = entry.header_offset + 30 + sum(np.frombuffer(f.read(4), "<u2").tolist()) + head
+    return np.memmap(path, dtype, "r", start, shape)
+
+
 class EncodedStore:
-    """Read-only view over all cached shards, looked up by text key."""
+    """Read-only view over all cached shards, looked up by text key. The meaning vectors of all
+    headlines take 2 GB: they stay on disk, vectors() fetches the ones asked for."""
 
     def __init__(self, cache_dir: Path = CACHE_DIR):
         shards = sorted(cache_dir.glob("shard_*.npz"))
-        parts = [np.load(s) for s in shards]
-        if parts:
-            keys = np.concatenate([p["keys"] for p in parts])
-            order = np.argsort(keys, kind="stable")
-            self.keys = keys[order]
-            self.tone = np.concatenate([p["tone"] for p in parts])[order]
-            self.emb = np.concatenate([p["emb"] for p in parts])[order]
-        else:
-            self.keys = np.empty(0, np.int64)
-            self.tone = np.empty((0, 3), np.float16)
-            self.emb = np.empty((0, EMB_DIM), np.float16)
+        keys, tone = [np.empty(0, np.int64)], [np.empty((0, 3), np.float16)]
+        for s in shards:
+            with np.load(s) as part:
+                keys.append(part["keys"])
+                tone.append(part["tone"])
+        self.emb = [_on_disk(s, "emb") for s in shards]
+        self.first = np.cumsum([len(k) for k in keys])   # number of headlines before each shard
+        keys = np.concatenate(keys)
+        self.row = np.argsort(keys, kind="stable")
+        self.keys = keys[self.row]
+        self.tone = np.concatenate(tone)[self.row]
 
     def __len__(self) -> int:
         return len(self.keys)
@@ -70,6 +86,16 @@ class EncodedStore:
             return np.full(len(keys), -1, np.int64)
         pos = np.searchsorted(self.keys, keys).clip(max=len(self.keys) - 1)
         return np.where(self.keys[pos] == keys, pos, -1)
+
+    def vectors(self, pos: np.ndarray) -> np.ndarray:
+        """Meaning vectors [n, EMB_DIM] of the headlines at `pos` (from locate)."""
+        out = np.empty((len(pos), EMB_DIM), np.float16)
+        row = self.row[pos]
+        order = np.argsort(row, kind="stable")           # from the front to the back of each file
+        cut = np.searchsorted(row[order], self.first)
+        for emb, first, a, b in zip(self.emb, self.first, cut, [*cut[1:], len(pos)]):
+            out[order[a:b]] = emb[row[order[a:b]] - first]
+        return out
 
 
 def _batches(lengths: np.ndarray, max_tokens: int, max_items: int):

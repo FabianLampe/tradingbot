@@ -14,6 +14,7 @@ and decision day:
 """
 from __future__ import annotations
 
+from collections.abc import MutableMapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -27,6 +28,9 @@ from src.features.text_rules import PATTERNS, target_move, unpack
 
 MAX_TAGS = 10          # articles about more companies than this are market wraps
 FULL_MOVE = 0.20       # a price target changed by this much counts as entirely good or bad
+TARGETS = sum(1 << list(PATTERNS).index(k) for k in ("target_up", "target_down"))       # flags of a changed price target
+BATCH = 400_000        # headlines added up at once; another number moves the last digits of every score
+RECENT = 30            # days whose headlines keep their texts
 
 
 @dataclass
@@ -38,18 +42,22 @@ class NewsDays:
     tone: np.ndarray         # mean P(positive) - P(negative)
     strong: np.ndarray       # share of clearly positive or negative headlines
     flags: np.ndarray        # [n, len(PATTERNS)] number of matching headlines
-    emb: np.ndarray          # [n, 384] mean meaning vector
+    emb: np.ndarray | None   # [n, 384] mean meaning vector
 
 
-def company_news(m: Market, archive: pd.DataFrame | None = None) -> pd.DataFrame:
-    """Archive rows of the panel's companies with decision row/column attached."""
-    n = news_archive.load() if archive is None else archive
+def company_news(m: Market) -> pd.DataFrame:
+    """Archive rows of the panel's companies with decision row/column attached. The texts are most of the archive.
+    They are left out where nobody reads them: titles are needed if they name a price target, and for the last days."""
+    n = news_archive.load(["key", "symbol", "known_at", "date_only", "n_tags", "flags"])
     col = {s: i for i, s in enumerate(m.ids)}
     n = n[n["symbol"].isin(col) & (n["known_at"] >= pd.Timestamp(m.days[0], tz="UTC"))]
     day = calendar.decision_day(n["known_at"], n["date_only"], m.days)
-    n = n[day.notna().to_numpy()].copy()
-    n["t"] = m.days.get_indexer(day.dropna())
-    n["j"] = n["symbol"].map(col).to_numpy()
+    n = n[day.notna().to_numpy()]
+    n = n.assign(t=m.days.get_indexer(day.dropna()), j=n["symbol"].map(col).to_numpy())
+    late = n["t"] >= len(m.days) - RECENT
+    for text, need in {"title": late | (n["flags"] & TARGETS > 0), "publisher": late, "source": late}.items():
+        n[text] = news_archive.load([text])[text].loc[n.index[need]]
+    machine.free_memory()
     return n
 
 
@@ -61,12 +69,12 @@ def headline_tone(news: pd.DataFrame, store: EncodedStore, pos: np.ndarray) -> n
     ratio (and an upgrade or downgrade in the same headline) replaces its verdict.
     """
     tone = (store.tone[pos, 0].astype(np.float32) - store.tone[pos, 1].astype(np.float32))
-    names = list(PATTERNS)
-    f = unpack(news["flags"].to_numpy())
-    rows = np.flatnonzero(f[:, names.index("target_up")] + f[:, names.index("target_down")])
+    names, bits = list(PATTERNS), news["flags"].to_numpy()
+    rows = np.flatnonzero(bits & TARGETS)
     move = target_move(news["title"].iloc[rows])
     rows, move = rows[np.isfinite(move)], move[np.isfinite(move)]
-    rating = f[rows, names.index("upgrade")] - f[rows, names.index("downgrade")]
+    f = unpack(bits[rows])
+    rating = f[:, names.index("upgrade")] - f[:, names.index("downgrade")]
     tone[rows] = np.clip(move / FULL_MOVE + rating, -1, 1)
     return tone
 
@@ -75,31 +83,40 @@ def aggregate(m: Market, news: pd.DataFrame, store: EncodedStore | None = None) 
     """Collapse headlines to company-days (articles about few companies weigh more)."""
     import torch
     store = store or EncodedStore()
-    n = news[news["n_tags"] <= MAX_TAGS]
-    pos = store.locate(n["key"].to_numpy())
-    n, pos = n[pos >= 0], pos[pos >= 0]
+    pos = store.locate(news["key"].to_numpy())
+    use = (pos >= 0) & (news["n_tags"].to_numpy() <= MAX_TAGS)
     N = len(m.ids)
-    code = n["t"].to_numpy(np.int64) * N + n["j"].to_numpy(np.int64)
+    code = news["t"].to_numpy(np.int64)[use] * N + news["j"].to_numpy(np.int64)[use]
     uniq, inv = np.unique(code, return_inverse=True)
-    w = 1.0 / np.sqrt(n["n_tags"].to_numpy(np.float32))
-    s = headline_tone(n, store, pos)
+    w = 1.0 / np.sqrt(news["n_tags"].to_numpy(np.float32)[use])
+    s = headline_tone(news, store, pos)[use]
+    pos, bits = pos[use], news["flags"].to_numpy()[use]
     wsum = np.bincount(inv, w, len(uniq))
-    flags = unpack(n["flags"].to_numpy())
-    fl = np.stack([np.bincount(inv, flags[:, k], len(uniq)) for k in range(flags.shape[1])], 1)
+    fl = np.stack([np.bincount(inv, bits >> k & 1, len(uniq)).astype(np.float32) for k in range(len(PATTERNS))], 1)
+    # Headlines are sorted by time, so company-days get complete one after the other.
+    # Only those still open stay on the graphics card: all of them would take 3 GB.
     dev = machine.device()
-    emb = torch.zeros((len(uniq), EMB_DIM), device=dev)
-    with machine.fixed_order():
-        for a in range(0, len(pos), 400_000):
-            sl = slice(a, a + 400_000)
-            e = torch.from_numpy(store.emb[pos[sl]]).to(dev).float() * torch.from_numpy(w[sl]).to(dev)[:, None]
-            emb.index_add_(0, torch.from_numpy(inv[sl]).to(dev), e)
-    emb /= torch.from_numpy(wsum.astype(np.float32)).to(dev)[:, None]
+    emb = np.empty((len(uniq), EMB_DIM), np.float16)
+    still = np.r_[np.minimum.accumulate(inv[::-1])[::-1], len(uniq)]      # first company-day that later headlines add to
+    total, lo = torch.zeros((0, EMB_DIM), device=dev), 0
+    for a in range(0, len(pos), BATCH):
+        b = min(a + BATCH, len(pos))
+        more = max(int(inv[a:b].max()) + 1 - lo - len(total), 0)
+        total = torch.cat([total, torch.zeros((more, EMB_DIM), device=dev)])
+        e = torch.from_numpy(store.vectors(pos[a:b])).to(dev).float().mul_(torch.from_numpy(w[a:b]).to(dev)[:, None])
+        with machine.fixed_order():
+            total.index_put_((torch.from_numpy(inv[a:b] - lo).to(dev),), e, accumulate=True)
+        del e
+        hi = int(still[b])
+        weight = torch.from_numpy(wsum[lo:hi].astype(np.float32)).to(dev)
+        emb[lo:hi] = (total[:hi - lo] / weight[:, None]).half().cpu().numpy()
+        total, lo = total[hi - lo:].clone(), hi
     return NewsDays(
         t=(uniq // N).astype(np.int64), j=(uniq % N).astype(np.int64),
         count=np.bincount(inv, minlength=len(uniq)).astype(np.float32),
         tone=(np.bincount(inv, w * s, len(uniq)) / wsum).astype(np.float32),
         strong=(np.bincount(inv, w * (np.abs(s) > 0.5), len(uniq)) / wsum).astype(np.float32),
-        flags=fl.astype(np.float32), emb=emb.half().cpu().numpy())
+        flags=fl, emb=emb)
 
 
 def _grid(m: Market, nd: NewsDays, v: np.ndarray) -> np.ndarray:
@@ -108,13 +125,13 @@ def _grid(m: Market, nd: NewsDays, v: np.ndarray) -> np.ndarray:
     return out
 
 
-def news_features(m: Market, nd: NewsDays) -> dict[str, np.ndarray]:
+def news_features(m: Market, nd: NewsDays, out: MutableMapping | None = None) -> MutableMapping:
     """Counts, tone and analyst actions. Rows are decision days already: the news
-    of row t was public before 08:30 on day t, so nothing is shifted here."""
+    of row t was public before 08:30 on day t, so nothing is shifted here. `out`: where to put them."""
+    f = {} if out is None else out
     cnt = _grid(m, nd, nd.count)
     tone = _grid(m, nd, nd.tone * np.minimum(nd.count, 5))
     wgt = _grid(m, nd, np.minimum(nd.count, 5))
-    f: dict[str, np.ndarray] = {}
     base = roll_sum(cnt, 126, 1) / 126
     for n in (1, 5, 21):
         f[f"news_n_{n}"] = np.log((roll_sum(cnt, n, 1) + 0.5) / (base * n + 0.5))
@@ -125,11 +142,13 @@ def news_features(m: Market, nd: NewsDays) -> dict[str, np.ndarray]:
             f[f"tone_{n}"] = level[n]
     f["tone_change"] = level[5] - level[126]
     f["tone_trend"] = level[21] - level[126]
+    n = {}
     for k, name in enumerate(PATTERNS):
-        g = _grid(m, nd, np.minimum(nd.flags[:, k], 3))
-        f[f"n_{name}"] = roll_sum(g, 10, 1)
-    f["analyst_net"] = (f["n_upgrade"] - f["n_downgrade"]) + 0.5 * (f["n_target_up"] - f["n_target_down"])
-    f["earn_net"] = (f["n_beat"] - f["n_miss"]) + (f["n_guide_up"] - f["n_guide_down"])
+        v = f[f"n_{name}"] = roll_sum(_grid(m, nd, np.minimum(nd.flags[:, k], 3)), 10, 1)
+        if name in ("upgrade", "downgrade", "target_up", "target_down", "beat", "miss", "guide_up", "guide_down"):
+            n[name] = v
+    f["analyst_net"] = (n["upgrade"] - n["downgrade"]) + 0.5 * (n["target_up"] - n["target_down"])
+    f["earn_net"] = (n["beat"] - n["miss"]) + (n["guide_up"] - n["guide_down"])
     return f
 
 
@@ -274,6 +293,7 @@ def filing_features(m: Market, res: np.ndarray, events: pd.DataFrame | None = No
     f["ear_drift"] = np.where(age < 63, drift, 0.0)
     f["earn_age"] = np.minimum(age, 80)
     f = {k: lag(v.astype(np.float32)) for k, v in f.items()}
+    del r0, prev, react, last, age, drift, fresh
 
     # Next release is expected 52 weeks after the matching one of last year.
     soon = np.zeros((T, N), np.float32)

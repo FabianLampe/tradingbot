@@ -11,7 +11,6 @@ one trades its own account, and trouble in one of them never stops the others.
 """
 from __future__ import annotations
 
-import gc
 import json
 from collections.abc import Callable, Sequence
 from functools import lru_cache
@@ -300,7 +299,7 @@ def _orders(s: Strategy, x, r: ranking.Ranking, t: int, ranked: pd.DataFrame, tr
 
 def decide(which: Sequence[Strategy], log=print, warnings: list[str] | None = None) -> tuple[list[tuple[Strategy, dict]], list[Exception]]:
     """Rank all companies once, then write down the orders of every strategy in `which` for the next opening auction."""
-    x = model_input.build()
+    x = model_input.build(read={f for group in ranking.PRIOR.values() for f in group} | set(reasons.FACTS))
     t = len(x.m.days) - 1
     _bridge_gaps(x, t, log)
     r = ranking.rank_companies(table.make_table(x), x.y, x.ok, x.m.days)
@@ -325,8 +324,7 @@ def decide(which: Sequence[Strategy], log=print, warnings: list[str] | None = No
             LIVE / "history" / f"{trade_day.date()}.parquet")
     db.save(r.weights, LIVE / "trust.parquet")
     del x, r
-    gc.collect()
-    machine.free_gpu()
+    machine.free_memory()
     return plans, failed
 
 

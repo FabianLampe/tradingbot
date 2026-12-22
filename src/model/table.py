@@ -1,6 +1,7 @@
-"""One long table of ranked features, and the measures used to judge a signal."""
+"""Ranked features in long format, and the measures used to judge a signal."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -13,11 +14,22 @@ from src.features.model_input import Inputs
 @dataclass
 class Table:
     """Long format: one row per (decision day, tradable company)."""
-    x: np.ndarray            # [rows, features] ranks in [-0.5, 0.5], missing = 0
+    feats: Mapping[str, np.ndarray]
+    ok: np.ndarray           # which companies count on which day
     t: np.ndarray
     j: np.ndarray
-    names: list[str]
-    shape: tuple[int, int]
+
+    @property
+    def names(self) -> list[str]:
+        return list(self.feats)
+
+    @property
+    def shape(self) -> tuple[int, int]:
+        return self.ok.shape
+
+    def column(self, name: str) -> np.ndarray:
+        """One feature as ranks in [-0.5, 0.5], missing = 0. Computed when asked for: all of them together take 2 GB."""
+        return rank_gpu(self.feats[name], self.ok)[self.t, self.j]
 
     def grid(self, v: np.ndarray) -> np.ndarray:
         out = np.full(self.shape, np.nan, np.float32)
@@ -26,7 +38,11 @@ class Table:
 
 
 def rank_gpu(x: np.ndarray, mask: np.ndarray) -> np.ndarray:
-    """Same result as panel.rank_rows, computed on the GPU."""
+    """Same result as panel.rank_rows, computed on the GPU: four years at a time, to save memory."""
+    return np.concatenate([_rank(x[a:a + 1000], mask[a:a + 1000]) for a in range(0, max(len(x), 1), 1000)])
+
+
+def _rank(x: np.ndarray, mask: np.ndarray) -> np.ndarray:
     import torch
     dev = machine.device()
     v = torch.from_numpy(np.asarray(x, np.float32)).to(dev)
@@ -51,11 +67,7 @@ def make_table(inp: Inputs, start: str = "2012-12-31") -> Table:
     ok = inp.ok.copy()
     ok[:int(inp.m.days.searchsorted(pd.Timestamp(start)))] = False
     t, j = np.nonzero(ok)
-    names = list(inp.feats)
-    x = np.empty((len(t), len(names)), np.float32)
-    for k, n in enumerate(names):
-        x[:, k] = rank_gpu(inp.feats[n], ok)[t, j]
-    return Table(x=x, t=t, j=j, names=names, shape=inp.m.shape)
+    return Table(feats=inp.feats, ok=ok, t=t, j=j)
 
 
 def rank_ic(pred: np.ndarray, y: np.ndarray, mask: np.ndarray | None = None) -> np.ndarray:

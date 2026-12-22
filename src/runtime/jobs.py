@@ -79,7 +79,7 @@ def _guarded(name: str, job) -> bool:
 def start(script: str, name: str, minutes: int) -> bool:
     """Run a job as a program of its own; True if all went well.
 
-    A run needs up to 15 GB of memory, and Windows gets all of it back only when the program ends. Besides, a crash
+    A run needs about 8 GB of memory, and Windows gets all of it back only when the program ends. Besides, a crash
     cannot take the scheduler with it, and changes to the code count from the next run on.
     """
     hidden = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}

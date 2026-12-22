@@ -6,7 +6,9 @@ the trading day after they were filed.
 """
 from __future__ import annotations
 
+from collections.abc import MutableMapping
 from fractions import Fraction
+from functools import lru_cache
 
 import numpy as np
 import pandas as pd
@@ -88,61 +90,75 @@ def _vs_sector(x: np.ndarray, m: Market, ok: np.ndarray) -> np.ndarray:
     return out.cpu().numpy()
 
 
-def fundamental_features(m: Market, ok: np.ndarray, table: pd.DataFrame | None = None) -> dict[str, np.ndarray]:
+def fundamental_features(m: Market, ok: np.ndarray, table: pd.DataFrame | None = None,
+                         out: MutableMapping | None = None) -> MutableMapping:
+    """`out`: where to put the features."""
+    out = {} if out is None else out
     d = fundamentals.load() if table is None else table
     d = d[d["symbol"].isin(m.ids) & (d["filed"] >= "2009-01-01")].copy()
     ready = pd.DatetimeIndex(d["filed"]) + pd.Timedelta(days=1)
     d["t"] = m.days.searchsorted(ready)
     d["j"] = d["symbol"].map({s: i for i, s in enumerate(m.ids)})
-    get = {}
-    for k in ("assets", "equity", "liab", "shares", "rev_ttm", "cogs_ttm", "gross_ttm", "net_ttm", "op_ttm",
-              "cfo_ttm", "capex_ttm", "buyback_ttm", "net_q", "rev_q"):
-        get[k], w = _latest(m, d, k)
-        if k == "net_q":
-            q_when = w
-        if k == "shares":
-            s_when = w
-    prior = {k: _latest(m, d, k, back=4)[0] for k in ("assets", "net_q", "rev_q", "op_ttm", "rev_ttm", "shares")}
+
+    @lru_cache(maxsize=3)                                  # every table is large: never more than a few at a time
+    def now(k: str) -> np.ndarray:
+        return _latest(m, d, k)[0]
+
+    def before(k: str) -> np.ndarray:
+        return _latest(m, d, k, back=4)[0]
+
+    have, s_when = _latest(m, d, "shares")
     pf, sf = split_factors(m)
-    rows = np.arange(len(m.days))[:, None]
     base = np.take_along_axis(sf, np.clip(s_when, 0, len(sf) - 1), axis=0)
-    shares = get["shares"] * np.where(s_when >= 0, sf / base, np.nan)
-    cap = lag((m.px * pf).astype(np.float32)) * lag(np.ones(m.shape, np.float32)) * shares
+    cap = lag((m.px * pf).astype(np.float32)) * lag(np.ones(m.shape, np.float32)) * (have * np.where(s_when >= 0, sf / base, np.nan))
     cap = np.where(cap > 1e7, cap, np.nan)
+    del pf
     # Share count a year ago, brought to today's split basis. The older report may
     # or may not have been restated, so the smaller of both changes is used.
     year_ago = np.vstack([np.ones((252, sf.shape[1])), sf[:-252]])
-    raw = get["shares"] / prior["shares"]
+    raw = have / before("shares")
     issued = np.log(np.maximum(raw, 1e-3))
     adj = np.log(np.maximum(raw * year_ago / np.where(s_when >= 0, base, np.nan), 1e-3))
     issued = np.where(np.abs(adj) < np.abs(issued), adj, issued)
     issued = np.where(np.abs(issued) < 1.0, issued, np.nan)
-    with np.errstate(all="ignore"):
-        gross = np.where(np.isfinite(get["gross_ttm"]), get["gross_ttm"], get["rev_ttm"] - get["cogs_ttm"])
-        a, e = get["assets"], np.where(get["equity"] > 0, get["equity"], np.nan)
-        fresh = np.where((q_when >= 0) & (rows - q_when < 63), 0.5 ** ((rows - q_when) / 40), 0.0)
-        growth = get["rev_q"] / prior["rev_q"] - 1
-        f = {
-            "val_earn": get["net_ttm"] / cap,
-            "val_cash": get["cfo_ttm"] / cap,
-            "val_fcf": (get["cfo_ttm"] - np.nan_to_num(get["capex_ttm"])) / cap,
-            "val_sales": get["rev_ttm"] / cap,
-            "val_book": e / cap,
-            "q_gross": gross / a,
-            "q_roe": get["net_ttm"] / e,
-            "q_margin": get["op_ttm"] / get["rev_ttm"],
-            "q_margin_chg": get["op_ttm"] / get["rev_ttm"] - prior["op_ttm"] / prior["rev_ttm"],
-            "q_accruals": (get["net_ttm"] - get["cfo_ttm"]) / a,
-            "g_assets": a / prior["assets"] - 1,
-            "g_sales": growth,
-            "buyback": np.nan_to_num(get["buyback_ttm"]) / cap,
-            "leverage": get["liab"] / a,
-            "s_profit": get["net_ttm"] / a,
-            "s_cash": get["cfo_ttm"] / a,
-            "issuance": issued,
-            "surprise": (get["net_q"] - prior["net_q"]) / cap * fresh,
-        }
-    out = {k: _vs_sector(np.where(np.isfinite(v), v, np.nan), m, ok) for k, v in f.items()}
+    del sf, base, have, s_when, year_ago, raw, adj
+
+    def equity() -> np.ndarray:
+        return np.where(now("equity") > 0, now("equity"), np.nan)
+
+    def gross() -> np.ndarray:
+        return np.where(np.isfinite(now("gross_ttm")), now("gross_ttm"), now("rev_ttm") - now("cogs_ttm"))
+
+    def surprise() -> np.ndarray:
+        """Change of the quarterly profit against a year ago; counts less the older the report is."""
+        profit, when = _latest(m, d, "net_q")
+        age = np.arange(len(m.days))[:, None] - when
+        return (profit - before("net_q")) / cap * np.where((when >= 0) & (age < 63), 0.5 ** (age / 40), 0.0)
+
+    ratios = {
+        "val_earn": lambda: now("net_ttm") / cap,
+        "val_cash": lambda: now("cfo_ttm") / cap,
+        "val_fcf": lambda: (now("cfo_ttm") - np.nan_to_num(now("capex_ttm"))) / cap,
+        "val_sales": lambda: now("rev_ttm") / cap,
+        "val_book": lambda: equity() / cap,
+        "q_gross": lambda: gross() / now("assets"),
+        "q_roe": lambda: now("net_ttm") / equity(),
+        "q_margin": lambda: now("op_ttm") / now("rev_ttm"),
+        "q_margin_chg": lambda: now("op_ttm") / now("rev_ttm") - before("op_ttm") / before("rev_ttm"),
+        "q_accruals": lambda: (now("net_ttm") - now("cfo_ttm")) / now("assets"),
+        "g_assets": lambda: now("assets") / before("assets") - 1,
+        "g_sales": lambda: now("rev_q") / before("rev_q") - 1,
+        "buyback": lambda: np.nan_to_num(now("buyback_ttm")) / cap,
+        "leverage": lambda: now("liab") / now("assets"),
+        "s_profit": lambda: now("net_ttm") / now("assets"),
+        "s_cash": lambda: now("cfo_ttm") / now("assets"),
+        "issuance": lambda: issued,
+        "surprise": surprise,
+    }
+    for k, ratio in ratios.items():
+        with np.errstate(all="ignore"):
+            v = ratio()
+        out[k] = _vs_sector(np.where(np.isfinite(v), v, np.nan), m, ok)
     out["age"] = company_age(m)
     return out
 

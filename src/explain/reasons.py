@@ -26,6 +26,10 @@ WHAT = {
 }
 
 
+FACTS = ("off_high", "res_5", "earn_age", "ear", "surprise", "tone_21", "tone_change", "n_upgrade", "n_target_up", "n_downgrade",
+         "n_target_down", "ins_buy", "peer_ret_21", "q_roe", "q_gross", "val_fcf", "s_profit", "s_cash", "issuance", "age")  # read by facts()
+
+
 def contributions(r: Ranking, t: int, horizon: int = 40) -> dict[str, np.ndarray]:
     """Points per group and company on row `t`; 1 point = one standard deviation of the total."""
     raw = {g: np.nan_to_num(v[t]) * (SLOW_RATE * horizon if speed(g) == "slow" else FAST_REACH)

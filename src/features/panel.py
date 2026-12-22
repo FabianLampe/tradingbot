@@ -11,6 +11,7 @@ long/short portfolio earns.
 """
 from __future__ import annotations
 
+from collections.abc import MutableMapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
@@ -87,18 +88,17 @@ def load_market(until=None, ids: list[str] | None = None) -> Market:
     """All price matrices. `until` = last decision day (default: next session)."""
     reg = us_universe.registry()
     reg = reg[(reg["cik"] != "") & (reg["sector"] != "")]
-    ids = ids or reg.index.tolist()
-    with ThreadPoolExecutor(12) as pool:
-        frames = dict(zip(ids, pool.map(_read, ids)))
-    frames = {s: f for s, f in frames.items() if f is not None}
-    ids = sorted(frames)
+    ids = sorted(ids or reg.index)
     spy = db.read_prices("SPY")
     last = calendar.next_trading_day(spy.index.max()) if until is None else pd.Timestamp(until)
     days = calendar.trading_days(FIRST_DAY, last)
     shape = (len(days), len(ids))
-    ao, ac, px, dv, hi, lo = (np.full(shape, np.nan, np.float32) for _ in range(6))
-    for j, s in enumerate(ids):
-        f = frames[s]
+    tables = ao, ac, px, dv, hi, lo = [np.full(shape, np.nan, np.float32) for _ in range(6)]
+
+    def fill(j: int) -> bool:
+        f = _read(ids[j])
+        if f is None:
+            return False
         pos = days.get_indexer(f.index)
         ok = pos >= 0
         pos, f = pos[ok], f[ok]
@@ -109,6 +109,17 @@ def load_market(until=None, ids: list[str] | None = None) -> Market:
         hi[pos, j] = f["high"].to_numpy() * k
         lo[pos, j] = f["low"].to_numpy() * k
         dv[pos, j] = f["close"].to_numpy() * f["volume"].to_numpy(np.float64)
+        return True
+
+    with ThreadPoolExecutor(12) as pool:                 # every file goes straight into its column of the tables
+        found = np.array(list(pool.map(fill, range(len(ids)))))
+    if not found.all():
+        ids = [s for s, here in zip(ids, found) if here]
+        for i in range(len(tables)):
+            tables[i] = tables[i].compress(found, axis=1)     # keeps the layout in memory, [:, found] does not
+        ao, ac, px, dv, hi, lo = tables
+        shape = ao.shape
+    del tables
     ao = np.where(np.isfinite(ao) & (ao > 0), ao, ac)
     info = reg.loc[ids]
     sec_names = sorted(set(info["sector"]))
@@ -318,8 +329,9 @@ def tradable(m: Market) -> np.ndarray:
 
 # ------------------------------------------------------------- features ----
 
-def price_features(m: Market, res: np.ndarray, beta: np.ndarray) -> dict[str, np.ndarray]:
-    """Classic price signals. Every array is already lagged to the decision day."""
+def price_features(m: Market, res: np.ndarray, beta: np.ndarray, out: MutableMapping | None = None) -> MutableMapping:
+    """Classic price signals. Every array is already lagged to the decision day. `out`: where to put them."""
+    out = {} if out is None else out
     r = daily_returns(m)
     ok = np.isfinite(m.ac)
     f: dict[str, np.ndarray] = {}
@@ -362,4 +374,6 @@ def price_features(m: Market, res: np.ndarray, beta: np.ndarray) -> dict[str, np
     with np.errstate(invalid="ignore"), np.testing.suppress_warnings() as sup:
         sup.filter(RuntimeWarning)
         f["season"] = np.nanmean(np.stack(season), axis=0).astype(np.float32)
-    return {k: lag(v) for k, v in f.items()}
+    for k in list(f):
+        out[k] = lag(f.pop(k))
+    return out

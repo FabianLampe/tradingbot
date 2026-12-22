@@ -274,7 +274,7 @@ Bei der zweiten Prüfung am 22. Dezember 2026 fielen rund 20 Fehler auf, die den
 - **Wiederholte Schlagzeilen** zählten im Alltag anders als in der Rückrechnung.
 - **Kleine Zufallsunterschiede.** Zwei Läufe mit denselben Daten ergaben nicht genau dieselben Punktzahlen, weil die Grafikkarte jedes Mal anders rundete. Jetzt sind sie gleich.
 - **Abgebrochene Läufe** konnten halb geschriebene Dateien hinterlassen oder wurden nicht nachgeholt.
-- **Speicher.** Der Zeitplaner hielt nach jedem Lauf bis zu 9 GB fest. Jetzt läuft jeder Lauf als eigenes Programm und gibt alles wieder frei.
+- **Speicher.** Der Zeitplaner hielt nach jedem Lauf bis zu 9 GB fest. Jetzt läuft jeder Lauf als eigenes Programm und gibt alles wieder frei. Außerdem braucht er nur noch rund 8 GB statt bis zu 15 GB, die Punktzahlen sind dabei exakt gleich geblieben.
 
 ## Grenzen
 
