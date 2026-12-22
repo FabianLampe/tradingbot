@@ -43,24 +43,27 @@ def _count(n: float, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
 
-def facts(x, t: int) -> pd.DataFrame:
-    """The numbers behind the explanation, one row per company."""
+def facts(x, t, j=None) -> pd.DataFrame:
+    """The numbers behind the explanation: one row per company on day `t`, or per pair of `t` and company `j`."""
     m, f = x.m, x.feats
+    j = np.arange(len(m.ids)) if j is None else np.asarray(j)
+    t = np.broadcast_to(t, j.shape)
     c = pd.DataFrame(m.ac).ffill(limit=5).to_numpy(np.float32)
-    back = lambda n: c[t - 1] / c[max(t - 1 - n, 0)] - 1
-    age = f["earn_age"][t]
+    back = lambda n: c[t - 1, j] / c[np.maximum(t - 1 - n, 0), j] - 1
+    at = lambda k: f[k][t, j]
+    age = at("earn_age")
     return pd.DataFrame({
-        "price": m.px[t - 1], "day_1": back(1), "day_5": back(5), "day_21": back(21), "year": back(252),
-        "off_high": f["off_high"][t], "own_5": f["res_5"][t], "vol": x.ivol[t], "adv": m.adv[t], "beta": x.beta[t],
-        "earn_age": age, "reaction": f["ear"][t] / np.maximum(0.5 ** (age / 30), 1e-3), "surprise": f["surprise"][t],
-        "tone": f["tone_21"][t], "tone_change": f["tone_change"][t],
-        "up": f["n_upgrade"][t] + f["n_target_up"][t], "down": f["n_downgrade"][t] + f["n_target_down"][t],
-        "insiders": np.expm1(f["ins_buy"][t]), "peers_21": f["peer_ret_21"][t], "roe": f["q_roe"][t],
-        "gross": f["q_gross"][t], "fcf": f["val_fcf"][t], "profit": f["s_profit"][t], "cash": f["s_cash"][t],
-        "issued": f["issuance"][t], "age": f["age"][t]}, index=m.ids)
+        "price": m.px[t - 1, j], "day_1": back(1), "day_5": back(5), "day_21": back(21), "year": back(252),
+        "off_high": at("off_high"), "own_5": at("res_5"), "vol": x.ivol[t, j], "adv": m.adv[t, j], "beta": x.beta[t, j],
+        "earn_age": age, "reaction": at("ear") / np.maximum(0.5 ** (age / 30), 1e-3), "surprise": at("surprise"),
+        "tone": at("tone_21"), "tone_change": at("tone_change"),
+        "up": at("n_upgrade") + at("n_target_up"), "down": at("n_downgrade") + at("n_target_down"),
+        "insiders": np.expm1(at("ins_buy")), "peers_21": at("peer_ret_21"), "roe": at("q_roe"),
+        "gross": at("q_gross"), "fcf": at("val_fcf"), "profit": at("s_profit"), "cash": at("s_cash"),
+        "issued": at("issuance"), "age": at("age")}, index=np.array(m.ids)[j])
 
 
-def _phrase(g: str, up: bool, v: pd.Series, friends: list[str]) -> str:
+def phrase(g: str, up: bool, v: pd.Series, friends: list[str]) -> str:
     ok = lambda k: np.isfinite(v[k])
     if g == "Trend":
         if ok("year"):
@@ -104,4 +107,4 @@ def explain(points: pd.Series, v: pd.Series, friends: list[str], long: bool, n: 
     """The strongest arguments for buying (long=True) or selling short, in one line."""
     s = points.sort_values(ascending=not long)
     s = s[s > 0.15] if long else s[s < -0.15]
-    return "; ".join(_phrase(g, long, v, friends) for g in s.index[:n]) or "viele kleine Gründe, keiner sticht heraus"
+    return "; ".join(phrase(g, long, v, friends) for g in s.index[:n]) or "viele kleine Gründe, keiner sticht heraus"

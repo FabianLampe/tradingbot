@@ -28,6 +28,8 @@ def table(s: dict) -> str:
         out += [f"\n{label}", f"{'':26s}{'pro Jahr':>9s}{'Schwankung':>12s}{'Rendite/Risiko':>16s}{'größter Verlust':>17s}"]
         for n, r in rows.items():
             out.append(f"{n:26s}{r['cagr']:9.1%}{r['vol']:12.1%}{r['sharpe']:16.2f}{r['maxdd']:17.1%}")
+        z = s["luck"][label]
+        out.append(f"Zufall: bei kaum merklich anderen Punktzahlen {z['low']:.1%} bis {z['high']:.1%}, im Mittel {z['mean']:.1%}")
     out.append("\nTrefferquote der Rangliste (Korrelation mit der späteren Rendite, in %; t = Sicherheit)")
     for label, q in s["signals"].items():
         out.append(f"{label}: " + ", ".join(f"{g} {v['ic'] * 100:+.2f} (t {v['t']:.1f})" for g, v in q.items()))

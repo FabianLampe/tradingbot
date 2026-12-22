@@ -5,6 +5,8 @@ Blue is the bot, grey the comparison. Blue and red mark for/against and gain/los
 """
 from __future__ import annotations
 
+import textwrap
+
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
@@ -83,8 +85,75 @@ def bars(names: list[str], values: list[float], hover: list[str], percent: bool 
     lo, hi = min(float(v.min(initial=0)), 0.0), max(float(v.max(initial=0)), 0.0)
     room = 0.16 * max(hi - lo, 1e-9)                       # space for the numbers beside the bars
     f.update_xaxes(range=[lo - room if lo < 0 else 0, hi + room if hi > 0 else 0], showticklabels=False, showline=False)
-    f.update_yaxes(autorange="reversed", showgrid=False, tickfont=dict(color=c["ink"]))
+    f.update_yaxes(autorange="reversed", showgrid=False, tickfont=dict(color=c["ink"]), ticklabelstandoff=6)
     f.add_vline(x=0, line=dict(color=c["axis"], width=1))
+    return f
+
+
+def _wrap(text: str, width: int = 70) -> str:
+    return "<br>".join(textwrap.wrap(str(text), width))
+
+
+def forecast(groups: list[str], said: list[float], came: list[float]) -> go.Figure:
+    """Grey columns = what happened, blue points = what the bot had expected."""
+    c = colors()
+    f = _base(360, hovermode="x unified")
+    f.add_bar(x=groups, y=came, name="Wirklichkeit", width=0.6, marker=dict(color=c["grey"], cornerradius=4),
+              hovertemplate="%{y:+.2%}")
+    f.add_scatter(x=groups, y=said, name="Prognose", mode="lines+markers", line=dict(color=c["blue"], width=2),
+                  marker=dict(size=10, color=c["blue"], line=dict(color=c["surface"], width=2)), hovertemplate="%{y:+.2%}")
+    f.update_xaxes(type="category")
+    f.update_yaxes(tickformat="+.1%", zeroline=True, zerolinecolor=c["axis"], zerolinewidth=1)
+    return f
+
+
+def exposure(d: pd.DataFrame) -> go.Figure:
+    """Planned market risk per day; shaded while the S&P 500 is below its 200-day average."""
+    c = colors()
+    f = _base(300, hovermode="x unified")
+    below = ~d["above_trend"].astype(bool)
+    for _, run in d[below].groupby((below != below.shift()).cumsum()[below]):
+        f.add_vrect(x0=run.index[0], x1=run.index[-1] + pd.Timedelta(days=1), fillcolor=c["grid"], line_width=0, layer="below")
+    f.add_scatter(x=d.index[:1], y=[None], name="S&P 500 unter seinem 200-Tage-Schnitt", mode="markers",
+                  marker=dict(symbol="square", size=12, color=c["grid"]))
+    f.add_scatter(x=d.index, y=d["market"], name="Marktrisiko", mode="lines", line=dict(color=c["blue"], width=2),
+                  customdata=d["index_vol"], hovertemplate="%{y:.2f}-fach (Schwankung des S&P 500: %{customdata:.0%} im Jahr)")
+    f.update_xaxes(hoverformat="%d.%m.%Y")
+    f.update_yaxes(range=[0, 1.05 * float(d["market"].max())], tickformat=".1f", ticksuffix="-fach")
+    return f
+
+
+def trades(close: pd.Series, t: pd.DataFrame) -> go.Figure:
+    """Price of one share, coloured while the bot held it, with a mark and the reason at every step."""
+    c = colors()
+    f = _base(420)
+    f.add_scatter(x=close.index, y=close, name="Kurs", mode="lines", line=dict(color=c["axis"], width=1.5),
+                  hovertemplate="%{x|%d.%m.%Y}: %{y:,.2f} $<extra></extra>")
+    for long, name, col, mark in ((True, "gekauft", "blue", "triangle-up"), (False, "leerverkauft", "red", "triangle-down")):
+        own = t[t["long"] == long]
+        if own.empty:
+            continue
+        xs, ys = [], []
+        for a, b in zip(own["opened"], own["closed"].fillna(close.index[-1])):
+            part = close[(close.index >= a) & (close.index <= b)]
+            xs += [*part.index, None]
+            ys += [*part, None]
+        f.add_scatter(x=xs, y=ys, name=name, legendgroup=name, mode="lines", line=dict(color=c[col], width=3), hoverinfo="skip")
+        f.add_scatter(x=own["opened"], y=close.reindex(own["opened"], method="nearest"), name=name, legendgroup=name, showlegend=False,
+                      mode="markers", marker=dict(symbol=mark, size=13, color=c[col], line=dict(color=c["surface"], width=2)),
+                      customdata=[_wrap(w) for w in own["why"]],
+                      hovertemplate=f"<b>%{{x|%d.%m.%Y}} {name}</b><br>%{{customdata}}<extra></extra>")
+    done = t[t["closed"].notna()]
+    f.add_scatter(x=done["closed"], y=close.reindex(done["closed"], method="nearest"), name="geschlossen", mode="markers",
+                  marker=dict(symbol="circle", size=10, color=c["surface"], line=dict(color=c["ink"], width=2)),
+                  customdata=[_wrap(w) for w in done["why_closed"]],
+                  hovertemplate="<b>%{x|%d.%m.%Y} geschlossen</b><br>%{customdata}<extra></extra>")
+    lo, hi = float(close.min()), float(close.max())
+    if hi > 4 * lo:
+        ticks = [m * 10.0 ** e for e in range(-3, 6) for m in (1, 2, 5) if lo * 0.8 <= m * 10.0 ** e <= hi * 1.2]
+        f.update_yaxes(type="log", tickvals=ticks, ticktext=[f"{v:g} $".replace(".", ",") for v in ticks])
+    else:
+        f.update_yaxes(tickformat=",.0f" if hi - lo > 5 else ",.2f", ticksuffix=" $")
     return f
 
 
@@ -95,7 +164,7 @@ def heat(d: pd.DataFrame, top: float, height: int, hover: str) -> go.Figure:
     f.add_heatmap(x=d.columns, y=d.index, z=d.to_numpy(), zmin=0, zmax=top, xgap=1, ygap=2, hovertemplate=hover,
                   colorscale=[[i / 5, col] for i, col in enumerate(c["ramp"])],
                   colorbar=dict(thickness=10, len=0.9, outlinewidth=0, tickfont=dict(color=c["soft"])))
-    f.update_yaxes(autorange="reversed", showgrid=False, tickfont=dict(color=c["ink"]))
+    f.update_yaxes(autorange="reversed", showgrid=False, tickfont=dict(color=c["ink"]), ticklabelstandoff=6)
     return f
 
 

@@ -1,0 +1,124 @@
+"""The look back at the backtest: every position once, with the reasons of that morning."""
+from collections import defaultdict
+from dataclasses import replace
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from src.explain import reasons, review
+from src.features import panel
+from src.model.ranking import Ranking, speed
+from src.portfolio import simulator
+from src.portfolio.builder import Costs, Rules
+
+START, STOP = 300, 500
+
+
+def look(m, signal) -> SimpleNamespace:
+    """What the explanations read: prices, risk and the numbers behind every group."""
+    _, ok, ivol = signal
+    T, N = m.shape
+    c = m.ac
+    high = pd.DataFrame(c).rolling(252, min_periods=20).max().shift(1).to_numpy(np.float32)
+    feats = defaultdict(lambda: np.full((T, N), np.nan, np.float32))
+    feats["off_high"] = np.vstack([np.full((1, N), np.nan), c[:-1]]) / high - 1
+    for k in ("n_upgrade", "n_target_up", "n_downgrade", "n_target_down", "ins_buy"):
+        feats[k] = np.zeros((T, N), np.float32)
+    graph = SimpleNamespace(block=lambda t: 0, w=np.ones((1, N, 2)), idx=np.zeros((1, N, 2), int))
+    return SimpleNamespace(m=m, feats=feats, ok=ok, ivol=ivol, beta=np.ones((T, N), np.float32), graph=graph)
+
+
+@pytest.fixture(scope="module")
+def ranking(market) -> Ranking:
+    g = np.random.default_rng(5)
+    T, N = market.shape
+    taste, noise = g.normal(0, 0.5, (len(reasons.WHAT), N)), 0.15
+    parts = {k: (taste[i] + g.normal(0, noise, (T, N))).astype(np.float32) for i, k in enumerate(reasons.WHAT)}
+    std = lambda s: (lambda v: (v - v.mean(1, keepdims=True)) / v.std(1, keepdims=True))(sum(v for k, v in parts.items() if speed(k) == s))
+    return Ranking(std("slow"), std("fast"), parts, pd.DataFrame())
+
+
+def played(m, signal, r):
+    score = r.alpha(np.ones(m.shape, np.float32), review.HORIZON)
+    rules = replace(Rules(), dial=1.0)
+    res = simulator.simulate(m, score, signal[1], signal[2], START, STOP, Costs(), rules, rf=np.zeros(len(m.days)))
+    x = look(m, signal)
+    d = review.trades(x, r, score, res.weights[:len(res.daily)], res.daily["equity"].to_numpy(), START, rules)
+    return d, res, score, x
+
+
+def test_every_position_has_one_start_and_one_end():
+    w = np.zeros((6, 3))
+    w[1:3, 0], w[4:, 0], w[0:5, 1] = 0.1, 0.2, -0.1                  # bought twice, the second still open; one short
+    j, a, b = review.runs(w)
+    assert list(zip(j.tolist(), a.tolist(), b.tolist())) == [(0, 1, 3), (0, 4, 6), (1, 0, 5)]
+
+
+def test_the_gains_of_all_positions_add_up_to_the_result(market, signal, ranking):
+    d, res, _, _ = played(market, signal, ranking)
+    before = np.r_[1.0, res.daily["equity"].to_numpy()[:-1]]
+    for side, column in ((True, "long"), (False, "short")):
+        assert d.loc[d["long"] == side, "gain"].sum() == pytest.approx((res.daily[column] * before).sum(), abs=1e-6)
+    held = (res.weights[:len(res.daily)] != 0).sum(1)
+    assert d["days"].sum() == held.sum() and d["closed"].isna().sum() == held[-1]
+    first, bench = d[d["closed"].notna()].iloc[0], market.bench["ao"]
+    assert first["index"] == pytest.approx(bench[first["closed"]] / bench[first["opened"]] - 1)
+    # invented scores know nothing, so they are right about as often as guessing
+    assert abs((d["right"] - d["guess"]).mean()) < 0.08 and d["guess"].between(0, 1).all()
+
+
+def test_the_reasons_know_nothing_of_the_future(market, signal, ranking):
+    d, _, _, _ = played(market, signal, ranking)
+    cut = START + 120
+    later = lambda v: np.vstack([v[:cut], v[cut:] * np.random.default_rng(1).uniform(0.5, 2.0, v[cut:].shape)]).astype(np.float32)
+    e, _, _, _ = played(replace(market, ac=later(market.ac), px=later(market.px), ao=later(market.ao)), signal, ranking)
+    day, cols = market.days[cut], ["symbol", "opened", "rank", "forecast", "main", "why"]
+    known = lambda q: q[q["opened"] <= day][cols].sort_values(["opened", "symbol"]).reset_index(drop=True)
+    assert len(known(d)) > 50
+    pd.testing.assert_frame_equal(known(d), known(e))
+    assert known(d)["why"].str.contains("in einem Jahr").any()
+
+
+def test_the_main_reason_speaks_for_the_trade(market, signal, ranking):
+    d, _, _, _ = played(market, signal, ranking)
+    points = d[[c for c in d if c.startswith("g:")]].rename(columns=lambda c: c[2:])
+    own = np.array([points.at[i, g] for i, g in d["main"].items()])
+    assert (np.where(d["long"], own, -own) > 0).all()
+    assert d.loc[d["long"], "rank"].max() <= 75 and (d["of"] - d["rank"])[~d["long"]].max() <= 75
+
+
+GROUPS = list(reasons.WHAT)
+
+
+def points(rank: float, **change: float) -> pd.Series:
+    return pd.Series({"rank": rank, "of": 1500.0, **dict.fromkeys(GROUPS, 0.0), **change})
+
+
+@pytest.mark.parametrize("long, now, fact, text", [
+    (True, points(80), {"quoted": False}, "Übernahme"),
+    (True, points(np.nan), {}, "gehört nicht mehr"),
+    (True, points(20), {"adv": 1e6}, "zu wenig gehandelt"),
+    (False, points(1490), {"vol": 0.06}, "schwankt zu stark"),
+    (True, points(90, Trend=0.9, Nachrichten=-0.5), {}, "Rang von 5 auf 90 gefallen: Nachrichten schlechter als üblich"),
+    (True, points(90, Trend=0.1), {}, "Rang von 5 auf 90 gefallen: Trend schwächer als beim Kauf"),
+    (True, points(90, Trend=0.9), {}, "Rang von 5 auf 90 gefallen"),
+])
+def test_the_reason_for_leaving(long, now, fact, text):
+    was = points(5 if long else 1495, Trend=0.9)
+    fact = pd.Series({"quoted": True, "adv": 1e9, "vol": 0.01, "up": 0.0, "down": 0.0, "insiders": 0.0, **fact})
+    said = review.why_closed(long, was, now, fact, [], Rules())
+    assert text in said and (said == text or not text.startswith("Rang"))
+
+
+def test_the_check_shows_whether_forecasts_came_true(market, signal, ranking, monkeypatch):
+    x = look(market, signal)
+    came = panel.neutral(panel.forward_returns(market, review.HORIZON), x.beta, market.sector, x.ok)
+    monkeypatch.setattr(review, "GROUPS", 5)
+    seer = Ranking(np.nan_to_num(came), np.zeros(market.shape), {}, pd.DataFrame())
+    good = review.forecast_check(x, seer, np.nan_to_num(came), START)
+    assert set(good["group"]) == {1, 2, 3, 4, 5} and good.groupby("year")["real"].apply(lambda s: s.is_monotonic_increasing).all()
+    d = review.forecast_check(x, ranking, ranking.alpha(np.ones(market.shape), 40), START).set_index(["year", "group"])
+    assert d["forecast"].unstack()[5].gt(d["forecast"].unstack()[1]).all()
+    assert abs(d["real"].unstack()[5] - d["real"].unstack()[1]).max() < 0.03          # invented numbers know nothing

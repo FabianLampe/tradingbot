@@ -5,9 +5,10 @@ Stand: 22. Dezember 2026. Alle Zahlen enthalten Handelskosten und Zinsen, aber k
 ## Das Wichtigste
 
 - **Im einzigen Jahr, das die Regeln nie gesehen hatten, war der Bot schlechter als der S&P 500**: +6,8 % gegen +9,3 %, bei größeren Schwankungen.
-- Von 2015 bis 2025 war er etwas besser: 14,9 % gegen 13,4 % pro Jahr. An diesen Jahren wurde er aber entwickelt, deshalb ist die Zahl geschönt.
+- Von 2015 bis 2025 war er etwas besser: 15,3 % gegen 13,4 % pro Jahr. An diesen Jahren wurde er aber entwickelt, deshalb ist die Zahl geschönt.
 - **Ein Beweis, dass er den Index schlägt, ist das nicht.** Der Vorsprung ist so klein und schwankt so stark, dass man ihn von Glück nicht unterscheiden kann.
-- Was er wahrscheinlich kann: ähnlich viel verdienen wie der Index, mit etwas kleineren Einbrüchen in Krisen. Von 2015 bis 2025 verlor er im schlimmsten Fall 26 %, der Index 32 %.
+- Was er wahrscheinlich kann: ähnlich viel verdienen wie der Index, mit etwas kleineren Einbrüchen in Krisen. Von 2015 bis 2025 verlor er im schlimmsten Fall 25 %, der Index 32 %.
+- **Der größte Teil des Gewinns stammt aus dem Index mit Hebel**, nicht aus der Auswahl einzelner Aktien.
 
 ## Wie getestet wurde
 
@@ -26,29 +27,45 @@ An jedem Tag kennt der Bot im Test nur, was damals um 08:30 Uhr New Yorker Zeit 
 | Bot | +6,8 % | 20,6 % | 0,42 | −18,1 % |
 | S&P 500 | +9,3 % | 14,3 % | 0,70 | −11,2 % |
 | **Entwicklung 2015 bis 2025** | | | | |
-| Bot (Stufe 2,0, eingestellt) | 14,9 % | 19,8 % | 0,80 | −25,6 % |
-| Stufe 1,5 | 13,7 % | 17,9 % | 0,81 | −22,8 % |
-| Stufe 1,0 | 11,2 % | 15,0 % | 0,78 | −18,1 % |
+| Bot (Stufe 2,0, eingestellt) | 15,3 % | 19,8 % | 0,82 | −24,8 % |
+| Stufe 1,5 | 14,0 % | 18,0 % | 0,82 | −22,5 % |
+| Stufe 1,0 | 11,6 % | 15,0 % | 0,81 | −18,0 % |
 | S&P 500 | 13,4 % | 17,2 % | 0,82 | −32,0 % |
 
-Aus 1.000 € wären von Januar 2015 bis Dezember 2026 rund 5.050 € geworden, mit dem S&P 500 rund 4.310 €.
+Aus 1.000 € wären von Januar 2015 bis Dezember 2026 rund 5.230 € geworden, mit dem S&P 500 rund 4.310 €.
 
 | Jahr | Bot | S&P 500 | | Jahr | Bot | S&P 500 |
 |---|---|---|---|---|---|---|
-| 2015 | 4,7 % | −0,8 % | | 2021 | 62,6 % | 28,6 % |
-| 2016 | 14,6 % | 14,7 % | | 2022 | −15,1 % | −18,0 % |
-| 2017 | 34,6 % | 21,3 % | | 2023 | 18,5 % | 24,7 % |
-| 2018 | −7,9 % | −6,4 % | | 2024 | 41,8 % | 26,4 % |
-| 2019 | 18,7 % | 34,0 % | | 2025 | 7,3 % | 17,7 % |
-| 2020 | 6,4 % | 18,2 % | | 2026 | 8,3 % | 7,8 % |
+| 2015 | 5,1 % | −0,8 % | | 2021 | 62,5 % | 28,6 % |
+| 2016 | 15,8 % | 14,7 % | | 2022 | −15,9 % | −18,0 % |
+| 2017 | 36,6 % | 21,3 % | | 2023 | 19,9 % | 24,7 % |
+| 2018 | −7,3 % | −6,4 % | | 2024 | 41,2 % | 26,4 % |
+| 2019 | 18,4 % | 34,0 % | | 2025 | 6,2 % | 17,7 % |
+| 2020 | 7,6 % | 18,2 % | | 2026 | 8,4 % | 7,8 % |
 
-In 6 von 12 Jahren lag der Bot vorn. Ohne das Jahr 2021 läge er insgesamt hinter dem Index.
+In 7 von 12 Jahren lag der Bot vorn. Ohne das Jahr 2021 läge er insgesamt hinter dem Index.
+
+## Die einzelnen Entscheidungen
+
+Von 2015 bis zum 18.12.2025 hat der Bot in der Rückrechnung 2.222-mal gekauft und 1.438-mal leerverkauft. Jede Entscheidung steht mit Prognose, Gründen und Ergebnis im Dashboard unter „Rückblick“.
+
+| | richtig gelegen | zufällig gewählte Aktien |
+|---|---|---|
+| Käufe: Aktie lief besser als der S&P 500 in derselben Zeit | 51 % | 47 % |
+| Leerverkäufe: Aktie lief schlechter | 52 % | 53 % |
+
+- **Die Käufe sind etwas besser als Raten, die Leerverkäufe nicht.**
+- **Häufigster Hauptgrund** waren bei Käufen die Nachrichten (48 %), bei Leerverkäufen die Quartalszahlen (29 %) und die Nachrichten (25 %).
+- **Die Reihenfolge der Prognosen stimmt im Mittel, aber der Unterschied ist klein.** Das Zehntel mit der besten Prognose lief in 40 Börsentagen 0,37 % besser als vergleichbare Aktien (Prognose: 0,31 %), das schlechteste 0,68 % schlechter (Prognose: 0,90 %). In drei von elf Jahren war es umgekehrt: 2016, 2020 und 2024.
+- **Aus 1.000 € wurden bis Dezember 2025 rund 4.740 €.** Davon brachte der Index mit Hebel 4.632 €, die Käufe brachten 1.021 €. Die Leerverkäufe kosteten 649 €, Handelskosten und Zinsen 1.269 €.
 
 ## Wie sicher ist der Vorsprung?
 
-Er beträgt 1,5 Punkte pro Jahr. Mischt man die Jahre zufällig neu, liegt er in 90 % der Fälle zwischen −4,2 und +7,6 Punkten. Die Wahrscheinlichkeit, dass der Bot auf Dauer mehr verdient als der Index, liegt danach bei etwa zwei Dritteln, und das noch ohne Abzug für die 130 Versuche. Um sicher zu sein, bräuchte man bei diesem Vorsprung weit über hundert Jahre.
+Er beträgt 1,9 Punkte pro Jahr. Mischt man die Jahre zufällig neu, liegt er in 90 % der Fälle zwischen −3,8 und +7,5 Punkten. Die Wahrscheinlichkeit, dass der Bot auf Dauer mehr verdient als der Index, liegt danach bei rund 70 %, und das noch ohne Abzug für die 130 Versuche. Um sicher zu sein, bräuchte man bei diesem Vorsprung rund 150 Jahre.
 
-Auch ein einzelnes Testjahr sagt wenig: Der Abstand zwischen Bot und Index schwankt von Jahr zu Jahr um gut 10 Punkte.
+Auch ein einzelnes Testjahr sagt wenig: Der Abstand zwischen Bot und Index schwankt von Jahr zu Jahr um mehr als 10 Punkte.
+
+Wie viel reiner Zufall mitspielt, zeigen 20 Wiederholungen mit kaum merklich anderen Punktzahlen (2 % ihrer üblichen Streuung). Am Rand der Listen kommen dann andere Aktien zum Zug. Heraus kommen 14,1 bis 15,8 % pro Jahr für 2015 bis 2025 und 8,0 bis 13,2 % für das letzte Jahr.
 
 ## Was bringt was?
 
@@ -56,11 +73,11 @@ Jeweils ein Teil weggelassen, alles andere gleich, gerechnet mit den berichtigte
 
 | | 2015 bis 2025 | größter Verlust | weggeschlossenes Jahr |
 |---|---|---|---|
-| Bot komplett | 14,9 % | −25,6 % | 10,4 % |
-| ohne Nachrichten | 13,0 % | −27,4 % | 9,3 % |
-| ohne Leerverkäufe | 14,6 % | −34,5 % | 5,2 % |
+| Bot komplett | 15,3 % | −24,8 % | 10,5 % |
+| ohne Nachrichten | 13,3 % | −28,1 % | 10,0 % |
+| ohne Leerverkäufe | 14,5 % | −34,7 % | 5,3 % |
 | nur Index mit Hebel, keine Aktienauswahl | 14,7 % | −32,5 % | 3,6 % |
-| nur Aktien aus dem S&P 500 | 14,8 % | −26,9 % | 0,5 % |
+| nur Aktien aus dem S&P 500 | 15,1 % | −27,2 % | −0,2 % |
 
 - **Nachrichten** brachten in der Entwicklung rund 2 Punkte pro Jahr. Im letzten Jahr ist der Unterschied zu klein für eine Aussage.
 - **Leerverkäufe** verdienen selbst nichts, sie kosten sogar etwas. Dafür machen sie die Einbrüche deutlich kleiner.
@@ -77,12 +94,13 @@ Verdoppelt man die Handelskosten, sinkt der Ertrag um knapp 1 Punkt pro Jahr.
 
 ## Nachträglich korrigierte Fehler
 
-Nach dem einmaligen Test sind vier Fehler in den Daten aufgefallen. Sie wurden behoben, ohne an den Regeln etwas zu ändern. Nach den ersten drei kam das weggeschlossene Jahr auf +6,4 %, nach dem vierten auf **+10,4 %**. Als Beweis taugt die höhere Zahl nicht: Das Jahr ist nicht mehr ungesehen, und der Sprung kommt nur daher, dass am Rand der Liste ein paar Aktien gewechselt haben. Er zeigt vor allem, wie sehr ein einzelnes Jahr vom Zufall abhängt. Es zählt weiter der einmalige Test. Das ursprüngliche Ergebnis liegt unverändert in `data/results_schlusstest_2026-12-22/`.
+Nach dem einmaligen Test sind fünf Fehler in den Daten aufgefallen. Sie wurden behoben, ohne an den Regeln etwas zu ändern. Nach den ersten drei kam das weggeschlossene Jahr auf +6,4 %, nach allen fünf auf **+10,5 %**. Als Beweis taugt die höhere Zahl nicht: Das Jahr ist nicht mehr ungesehen, und ein paar andere Aktien am Rand der Listen verschieben das Ergebnis um mehrere Punkte. Es zählt weiter der einmalige Test. Das ursprüngliche Ergebnis liegt unverändert in `data/results_schlusstest_2026-12-22/`.
 
 1. **Gesenkte Kursziele galten als gute Nachricht.** Das Sprachmodell verstand „auf 52 von 95 Dollar“ nicht. Jetzt entscheiden die Zahlen.
 2. **Falsche Firmennummern.** Große Firmen wie Alphabet, Broadcom und Exxon fehlten nach einem Umbau des Konzerns, rund 20 ausländische Aktien hatten die Bilanz einer anderen Firma.
 3. **Falsche Kurssprünge.** Dividenden und Aktiensplits passten in alten Archiven nicht zum Kurs. Keine gehaltene Position hat daran verdient.
 4. **Verwechselte und fehlende Firmen.** Börsenkürzel werden weitergegeben: GOLD gehörte Barrick, PARA war Paramount. Rund 1.150 Firmen fehlten ganz, einige trugen Kurse, Berichte und Nachrichten verschiedener Firmen. Jetzt prüft der Bot jede Kursreihe daran, ob sie sich an den Berichtstagen ihrer eigenen Firma bewegt.
+5. **Doppelt gezählte Firmen.** Nach einem Wechsel des Börsenkürzels stand dieselbe Aktie unter altem und neuem Namen in der Liste, bei fünf Firmen. Jetzt zählt jede Firma genau einmal, und der Wochenlauf übernimmt neue Kürzel von selbst.
 
 ## Grenzen
 

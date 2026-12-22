@@ -379,14 +379,18 @@ def page_result() -> None:
     st.subheader("Rückrechnung: Was aus 1.000 € geworden wäre")
     unseen = next((k for k in s["variants"] if k.startswith("Unberührt")), None)
     if unseen:
-        b, m = s["variants"][unseen][MAIN], s["variants"][unseen]["S&P 500"]
+        b = s["variants"][unseen][MAIN]
         dev = s["variants"]["Entwicklung 2015-2025"]
         st.markdown(
-            f"**Ehrlich gelesen:** Bis Dezember 2025 machte der Bot {percent(dev[MAIN]['cagr'])} im Jahr, der S&P 500 "
-            f"{percent(dev['S&P 500']['cagr'])}. In diesen Jahren wurde der Bot aber entwickelt, sein Ergebnis ist also geschönt. "
-            f"Im Jahr danach, das er nie gesehen hatte, machte er **{percent(b['cagr'])}** und der S&P 500 **{percent(m['cagr'])}**.")
-        st.caption(f"Beim einmaligen Schlusstest am 22.12.2026 waren es {percent(FIRST_LOOK[MAIN])}. Danach wurden vier Fehler in den "
-                   "Daten berichtigt, die Regeln blieben gleich. Ein einzelnes Jahr besteht vor allem aus Zufall.")
+            f"**Ehrlich gelesen:** Im einzigen Jahr, das der Bot nie gesehen hatte, machte er beim einmaligen Schlusstest "
+            f"**{percent(FIRST_LOOK[MAIN])}**, der S&P 500 **{percent(FIRST_LOOK['S&P 500'])}**. Von 2015 bis 2025 waren es "
+            f"{percent(dev[MAIN]['cagr'])} gegen {percent(dev['S&P 500']['cagr'])} im Jahr. An diesen Jahren wurde er aber "
+            "entwickelt, die Zahl ist also geschönt.")
+        z, z_dev = s["luck"][unseen], s["luck"]["Entwicklung 2015-2025"]
+        st.caption(f"Nach dem Schlusstest wurden fünf Fehler in den Daten berichtigt, dieselben Regeln kommen damit im letzten Jahr auf "
+                   f"{percent(b['cagr'])}. Wie viel daran Zufall ist, zeigen 20 Wiederholungen mit kaum merklich anderen Punktzahlen: "
+                   f"{percent(z['low'])} bis {percent(z['high'])} im letzten Jahr, {percent(z_dev['low'])} bis {percent(z_dev['high'])} "
+                   "pro Jahr von 2015 bis 2025.")
     growth = 1000 * (1 + r[[MAIN, "S&P 500"]].fillna(0)).cumprod()
     charts.show(charts.lines(growth, {"S&P 500": ("grey", 2), MAIN: ("blue", 2)}, 420, log=True,
                              split=(UNSEEN_FROM, "ab hier unberührt") if unseen else None), "growth")
@@ -407,6 +411,110 @@ def page_result() -> None:
         "vol": st.column_config.NumberColumn("Schwankung", format="percent"),
         "sharpe": st.column_config.NumberColumn("Rendite je Risiko", format="localized"),
         "maxdd": st.column_config.NumberColumn("größter Verlust", format="percent")})
+
+
+def page_review() -> None:
+    st.title("Rückblick: Warum der Bot gekauft und verkauft hat")
+    t, f, r, daily = (load(OUT / x) for x in ("trades.parquet", "forecast.parquet", "returns.parquet", "daily.parquet"))
+    if t is None or f is None:
+        st.info("Noch keine Rückrechnung vorhanden: `python scripts/run_backtest.py`")
+        return
+    st.caption("Der Bot von heute, zurückgerechnet auf früher. Er kennt an jedem Tag nur, was damals um 08:30 Uhr New Yorker Zeit "
+               "öffentlich war. An den Jahren 2015 bis 2025 wurde er entwickelt, sein Ergebnis dort ist also geschönt.")
+    every = "2015 bis 2025"
+    span = st.selectbox("Zeitraum", [every, *map(str, sorted(r.index.year.unique()))], width=220)
+    a, b = (r.index[0], pd.Timestamp(UNSEEN_FROM)) if span == every else (pd.Timestamp(f"{span}-01-01"), pd.Timestamp(f"{int(span) + 1}-01-01"))
+    t = t[(t["opened"] >= a) & (t["opened"] < b)]
+    r, daily = (d[(d.index >= a) & (d.index < b)] for d in (r, daily))
+    long, short = t[t["long"]], t[~t["long"]]
+    total = (1 + r[[MAIN, "S&P 500"]].fillna(0)).prod() - 1
+    k = st.columns(5)
+    k[0].metric("Bot", percent(total[MAIN], digits=0))
+    k[1].metric("S&P 500", percent(total["S&P 500"], digits=0))
+    for c, name, d in ((k[2], "Käufe", long), (k[3], "Leerverkäufe", short)):
+        c.metric(name, number(len(d)), f"{percent((d['gain'] > 0).mean(), False, 0)} mit Gewinn", delta_color="off", delta_arrow="off")
+    k[4].metric("Haltedauer", f"{number(t['days'].median())} Tage", help="Börsentage, in der Mitte aller Positionen")
+    st.markdown("In steigenden Märkten gewinnt fast jede Aktie, gerechter ist deshalb der Vergleich mit dem S&P 500 in derselben Zeit. "
+                f"**{percent(long['right'].mean(), False, 0)}** der Käufe liefen besser als der Index (zufällig gewählte Aktien: "
+                f"{percent(long['guess'].mean(), False, 0)}), **{percent(short['right'].mean(), False, 0)}** der Leerverkäufe schlechter "
+                f"(zufällig: {percent(short['guess'].mean(), False, 0)}).")
+
+    st.subheader("Woher das Ergebnis kommt")
+    worth = 1000 * daily["equity"] / (1 + daily["ret"])
+    parts = {"Käufe": daily["long"], "Leerverkäufe": daily["short"], "Index-Baustein mit Hebel": daily["core"],
+             "Kosten und Zinsen": -daily["cost"] - daily["financing"]}
+    parts = {name: float((v * worth).sum()) for name, v in parts.items()}
+    charts.show(charts.bars(list(parts), list(parts.values()), [f"{x}: {euro(v, True)}" for x, v in parts.items()], unit=" €", digits=0), "from")
+    st.caption("Wenn das Konto im Januar 2015 mit 1.000 € gestartet wäre. Leerverkäufe kosten in steigenden Märkten Geld, "
+               "machen dafür die Einbrüche kleiner.")
+
+    st.subheader("Woran er es festgemacht hat")
+    points = [x for x in t.columns if x.startswith("g:")]
+    left, right = st.columns(2, gap="large")
+    for col, name, d in ((left, "Käufe", long), (right, "Leerverkäufe", short)):
+        p = d[points].mean().rename(lambda x: x[2:]).sort_values(ascending=name != "Käufe")
+        with col:
+            st.markdown(f"**{name}**")
+            charts.show(charts.bars(list(p.index), list(p), [f"{g}: {WHAT[g]}" for g in p.index], digits=2), f"why_{name}")
+    st.caption("Mittlere Punkte jeder Gruppe am Tag der Entscheidung. Blau sprach für einen Kauf, Rot für einen Leerverkauf.")
+    g = pd.DataFrame({"Bedeutung": pd.Series(WHAT)})
+    for name, d, how in (("Käufe", long, "besser"), ("Leerverkäufe", short, "schlechter")):
+        by = d.groupby("main")["right"]
+        g[f"{name}: Hauptgrund"], g[f"davon {how} als der Index"] = by.size() / max(len(d), 1), by.mean()
+    with st.expander("Wie oft jede Gruppe der Hauptgrund war"):
+        st.dataframe(g.sort_values("Käufe: Hauptgrund", ascending=False).rename_axis("Gruppe"), height="content", placeholder="–", column_config={
+            "Bedeutung": st.column_config.TextColumn(width="large"),
+            **{x: st.column_config.NumberColumn(format="percent") for x in g.columns[1:]}})
+
+    st.subheader("Jeder Kauf und jeder Leerverkauf")
+    label = (t["symbol"] + " – " + t["name"]).groupby(t["symbol"]).first().sort_index()
+    c = st.columns([2, 1, 1])
+    sym = c[0].selectbox("Aktie", ["", *label.index], format_func=lambda s: label.get(s, "alle"))
+    side = c[1].selectbox("Richtung", ["alle", "Käufe", "Leerverkäufe"])
+    main = c[2].selectbox("Hauptgrund", ["alle", *WHAT])
+    d = t if side == "alle" else long if side == "Käufe" else short
+    d = d[(d["symbol"] == sym) if sym else (d["main"] == main) if main != "alle" else slice(None)]
+    if sym:
+        from src.runtime.daily import _history
+        h = _history(sym)
+        if h is not None:
+            near = h["ac"][(h.index >= a - pd.Timedelta(days=60)) & (h.index < b + pd.Timedelta(days=60))]
+            charts.show(charts.trades(near, d), "share")
+            st.caption("Farbig ist der Kurs, solange der Bot die Aktie hielt. Beim Überfahren der Zeichen steht der Grund. "
+                       "Kurse um Splits und Dividenden bereinigt.")
+    d = d.sort_values("opened", ascending=False)
+    show = pd.DataFrame({"share": d["symbol"] + " – " + d["name"], "side": np.where(d["long"], "Kauf", "Leer"), "opened": d["opened"],
+                         "why": d["why"], "closed": d["closed"], "why_closed": d["why_closed"], "forecast": d["forecast"].astype(float),
+                         "move": d["move"], "gain": (d["gain"] * 1000).round(2) + 0.0})
+    st.dataframe(show, hide_index=True, height=620, row_height=106, placeholder="hält noch", column_config={
+        "share": st.column_config.TextColumn("Aktie", width=110), "side": st.column_config.TextColumn("Art", width=50),
+        "opened": st.column_config.DateColumn("Von", format="DD.MM.YYYY", width=82),
+        "why": st.column_config.TextColumn("Warum eingestiegen", width=240),
+        "closed": st.column_config.DateColumn("Bis", format="DD.MM.YYYY", width=82),
+        "why_closed": st.column_config.TextColumn("Warum ausgestiegen", width=225),
+        "forecast": st.column_config.NumberColumn("Prognose", format="percent", width=72,
+                                                  help="Erwartete Kursentwicklung in 40 Börsentagen, verglichen mit ähnlichen Aktien"),
+        "move": st.column_config.NumberColumn("Kurs", format="percent", width=65, help="Kursänderung, solange der Bot die Aktie hielt"),
+        "gain": st.column_config.NumberColumn("Ergebnis", format="euro", width=70,
+                                              help="Gewinn oder Verlust vor Kosten, wenn das Konto 2015 mit 1.000 € gestartet wäre")})
+    st.caption(f"{number(len(d))} Positionen. Ein Klick auf eine Spalte sortiert.")
+
+    st.subheader("Prognose und Wirklichkeit")
+    q = f[f["year"] <= 2025] if span == every else f[f["year"] == int(span)]
+    if len(q):
+        q = q.assign(forecast=q["forecast"] * q["days"], real=q["real"] * q["days"]).groupby("group")[["forecast", "real", "days"]].sum()
+        q = q[["forecast", "real"]].div(q["days"], axis=0)
+        names_ = ["schlechteste<br>Prognose", *map(str, range(2, 10)), "beste<br>Prognose"]
+        charts.show(charts.forecast(names_, list(q["forecast"]), list(q["real"])), "forecast")
+        st.caption("Jeden Tag werden alle rund 1.500 Aktien nach ihrer Prognose in zehn gleich große Gruppen geteilt. Gezeigt ist die "
+                   "Kursentwicklung der nächsten 40 Börsentage, verglichen mit Aktien derselben Branche und desselben Marktrisikos.")
+        table_view(q.rename(columns={"forecast": "Prognose", "real": "Wirklichkeit"}).rename_axis("Gruppe").style.format("{:+.2%}"))
+
+    st.subheader("Wie viel Marktrisiko, und warum")
+    if "market" in daily:
+        charts.show(charts.exposure(daily), "exposure")
+        st.caption("Den größten Teil des Ergebnisses macht der Index-Baustein. Schwankt der S&P 500 stärker, nimmt der Bot Hebel heraus. "
+                   "Fällt der Index unter seinen 200-Tage-Schnitt (grau), halbiert er das Risiko noch einmal.")
 
 
 def page_learned() -> None:
@@ -471,5 +579,6 @@ page = st.navigation([
     st.Page(page_news, title="Nachrichten", icon=":material/newspaper:", url_path="nachrichten"),
     st.Page(page_links, title="Einflussnetz", icon=":material/hub:", url_path="netz"),
     st.Page(page_result, title="Ergebnis", icon=":material/monitoring:", url_path="ergebnis"),
+    st.Page(page_review, title="Rückblick", icon=":material/history:", url_path="rueckblick"),
     st.Page(page_learned, title="Was die KI gelernt hat", icon=":material/school:", url_path="gelernt")])
 page.run()

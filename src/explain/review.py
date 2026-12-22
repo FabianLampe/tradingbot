@@ -1,0 +1,128 @@
+"""Looks back at the backtest: every position with its forecast, its reasons and what came of it.
+
+Everything is computed from what was known on the morning of the decision, with the same
+functions that explain today's plan. scripts/run_backtest.py writes the result, the
+dashboard shows it on the page "Rückblick".
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from src.data import names
+from src.explain import reasons
+from src.features import panel
+from src.model.ranking import Ranking
+from src.portfolio.builder import Rules
+
+HORIZON = 40                     # trading days the forecast looks ahead
+GROUPS = 10
+
+
+def runs(weights: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Positions in a table [day, company] of weights: (company, first row, row of the sale).
+    A sale in the row after the last one means that the position is still open."""
+    side = np.sign(weights)
+    edge = np.zeros((1, side.shape[1]))
+    j, t = np.nonzero((np.diff(np.vstack([edge, side, edge]), axis=0) != 0).T)
+    opens = np.append(side, edge, axis=0)[t, j] != 0
+    k = np.flatnonzero(opens)                                # the next change of the same company ends it
+    return j[k], t[k], t[k + 1]
+
+
+def standing(r: Ranking, score: np.ndarray, ok: np.ndarray, t: np.ndarray, j: np.ndarray) -> pd.DataFrame:
+    """Rank, number of ranked companies and points of every group for pairs of day and company."""
+    out = np.full((len(t), 2 + len(r.parts)), np.nan)
+    for day in np.unique(t):
+        k = np.flatnonzero(t == day)
+        ranked = ok[day] & np.isfinite(r.slow[day])
+        s = np.sort(score[day, ranked])
+        out[k, 0] = np.where(ranked[j[k]], len(s) - np.searchsorted(s, score[day, j[k]], side="right") + 1, np.nan)
+        out[k, 1] = len(s)
+        for c, v in enumerate(reasons.contributions(r, day).values()):
+            out[k, 2 + c] = v[j[k]]
+    return pd.DataFrame(out, columns=["rank", "of", *r.parts])
+
+
+def _friends(x, t: int, j: int) -> list[str]:
+    b = x.graph.block(t)
+    w = x.graph.w[b, j]
+    return [str(x.m.ids[x.graph.idx[b, j, q]]) for q in np.argsort(-w)[:3] if w[q] > 0]
+
+
+def why_closed(long: bool, was: pd.Series, now: pd.Series, fact: pd.Series, friends: list[str], rules: Rules) -> str:
+    """`was` and `now`: rank and points on the day of the purchase and of the sale."""
+    if not fact["quoted"]:
+        return "wird nicht mehr gehandelt, meist nach einer Übernahme"
+    if not np.isfinite(now["rank"]):
+        return "gehört nicht mehr zu den 1.500 meistgehandelten Firmen mit aktuellem Quartalsbericht und Kurs über 5 $"
+    if fact["adv"] < rules.min_adv:
+        return "wird zu wenig gehandelt"
+    if not long and fact["vol"] > rules.short_max_vol:
+        return "schwankt zu stark für einen Leerverkauf"
+    change = (now - was).drop(["rank", "of"]).sort_values(ascending=long)
+    text = []
+    for g in [g for g, v in change.items() if (v < -0.15 if long else v > 0.15)][:2]:
+        turned = now[g] < 0 if long else now[g] > 0
+        text.append(reasons.phrase(g, not long, fact, friends) if turned else
+                    f"{g} {'schwächer als beim Kauf' if long else 'besser als beim Leerverkauf'}")
+    move = f"Rang von {was['rank']:.0f} auf {now['rank']:.0f} {'gefallen' if long else 'gestiegen'}"
+    return f"{move}: {'; '.join(text)}" if text else move
+
+
+def trades(x, r: Ranking, score: np.ndarray, weights: np.ndarray, equity: np.ndarray, start: int, rules: Rules) -> pd.DataFrame:
+    """One row per position. `weights` [day, company] begin at row `start` of the market,
+    `equity` is the value of the account after each of these days (1 = start)."""
+    m, n = x.m, len(weights)
+    last = pd.DataFrame(m.ac).ffill().to_numpy()
+    price = np.where(np.isfinite(m.ao), m.ao, last).astype(np.float64)[start:start + n + 1]
+    worth = np.r_[1.0, equity[:-1]][:, None]                 # of the account at the opening of the day
+    gain = np.nan_to_num(weights * (price[1:] / price[:-1] - 1)) * worth
+    gain = np.vstack([np.zeros((1, gain.shape[1])), np.cumsum(gain, axis=0)])
+    j, a, b = runs(weights)
+    done = b < n
+    t0, t1 = start + a, start + b
+    long = weights[a, j] > 0
+    was, now = standing(r, score, x.ok, t0, j), standing(r, score, x.ok, t1, j)
+    f0, f1 = reasons.facts(x, t0, j), reasons.facts(x, t1, j)
+    f1["quoted"] = np.isfinite(m.ao[t1, j])
+    move = price[b, j] / price[a, j] - 1
+    points = was[list(r.parts)]
+    sign = np.where(long, 1.0, -1.0)
+    open_ = m.bench["ao"].to_numpy(np.float64)
+    index = open_[t1] / open_[t0] - 1                        # what the S&P 500 did in the same days
+    other = [price[q, x.ok[s]] / price[p, x.ok[s]] - 1 for p, q, s in zip(a, b, t0)]
+    called = names.table()
+    d = pd.DataFrame({
+        "symbol": np.array(m.ids)[j], "name": [called.get(m.ids[k], m.ids[k]) for k in j],
+        "sector": np.array(m.sector_names)[m.sector[j]], "long": long,
+        "opened": m.days[t0], "closed": pd.Series(m.days[t1]).where(done), "days": b - a,
+        "rank": was["rank"], "of": was["of"], "forecast": r.alpha(x.ivol, HORIZON)[t0, j],
+        "weight": np.abs(weights[a, j]), "move": move, "gain": gain[b, j] - gain[a, j],
+        "index": index, "right": np.where(long, move > index, move < index),
+        # how often a share picked at random would have been right on the same side in the same days
+        "guess": [np.mean(o > i if up else o < i) for o, i, up in zip(other, index, long)],
+        "main": np.array(list(r.parts))[(points.to_numpy() * sign[:, None]).argmax(1)],
+        "why": [reasons.explain(points.iloc[k], f0.iloc[k], _friends(x, t0[k], j[k]), long[k]) for k in range(len(j))],
+        "why_closed": [why_closed(long[k], was.iloc[k], now.iloc[k], f1.iloc[k], _friends(x, t1[k], j[k]), rules)
+                       if done[k] else "" for k in range(len(j))]})
+    return pd.concat([d, points.add_prefix("g:").astype(np.float32)], axis=1).sort_values(["opened", "rank"]).reset_index(drop=True)
+
+
+def forecast_check(x, r: Ranking, score: np.ndarray, start: int) -> pd.DataFrame:
+    """Did shares with a good forecast do better? Ten equal groups per day, from the worst to the best,
+    with the return of the next 40 days compared to shares of the same sector and market risk."""
+    said = r.alpha(x.ivol, HORIZON)
+    came = panel.neutral(panel.forward_returns(x.m, HORIZON), x.beta, x.m.sector, x.ok)
+    rows = []
+    for t in range(start, x.m.shape[0]):
+        k = np.flatnonzero(x.ok[t] & np.isfinite(score[t]) & np.isfinite(came[t]) & np.isfinite(said[t]))
+        if len(k) < 50 * GROUPS:
+            continue
+        g = np.empty(len(k), int)
+        g[np.argsort(score[t, k], kind="stable")] = np.arange(len(k)) * GROUPS // len(k)
+        n = np.bincount(g, minlength=GROUPS)
+        rows += [(x.m.days[t], q + 1, a, b) for q, (a, b) in enumerate(zip(np.bincount(g, said[t, k]) / n, np.bincount(g, came[t, k]) / n))]
+    d = pd.DataFrame(rows, columns=["date", "group", "forecast", "real"])
+    return d.groupby([d["date"].dt.year.rename("year"), "group"], as_index=False)[["forecast", "real"]].mean().merge(
+        d.groupby(d["date"].dt.year.rename("year"))["date"].nunique().rename("days").reset_index())

@@ -10,10 +10,10 @@ Every trading day the bot reads the overnight news of about 1,500 US companies, 
 |---|---|---|
 | **Blind test**, 19 Dec 2025 to 18 Dec 2026, run once | **+6.8 %** | **+9.3 %** |
 | largest loss in that year | −18.1 % | −11.2 % |
-| Development 2015 to 2025, per year | +14.9 % | +13.4 % |
-| largest loss in that period | −25.6 % | −32.0 % |
+| Development 2015 to 2025, per year | +15.3 % | +13.4 % |
+| largest loss in that period | −24.8 % | −32.0 % |
 
-The development figures are flattering: about 130 variants were tried on those years. Costs are included; taxes and currency are not. After four errors in the price and company data were fixed, the same year comes out at +10.4 %. That is not better evidence: the year is no longer unseen, and a few swapped shares were enough to move it by 4 points. Everything else, including what did not work, is in [ERGEBNISSE.md](ERGEBNISSE.md) (German).
+The development figures are flattering: about 130 variants were tried on those years. Costs are included; taxes and currency are not. Most of the profit came from the leveraged index, not from picking shares. After five errors in the price and company data were fixed, the blind year comes out at +10.5 %. That is not better evidence: the year is no longer unseen, and repeating the test with barely different scores gives anything from 8 % to 13 %. Everything else, including what did not work, is in [ERGEBNISSE.md](ERGEBNISSE.md) (German).
 
 ## How a decision is made
 
@@ -44,7 +44,7 @@ No account or API key is needed. Optional settings (phone messages, language mod
 |---|---|
 | `start.bat` | starts scheduler and dashboard on Windows; that is all you need |
 | `python scripts/scheduler.py` | runs everything at the right time and catches up on missed runs |
-| `streamlit run app/dashboard.py` | dashboard on http://localhost:8501 |
+| `streamlit run app/dashboard.py` | dashboard on http://localhost:8501: today's orders, the account, and every trade since 2015 with its reasons |
 | `python scripts/run_premarket.py` | morning run by hand: orders for the next opening |
 | `python scripts/run_daily.py` | evening run by hand: settles the day at real prices |
 | `python -m app.telegram_bot` | answers questions on Telegram |
