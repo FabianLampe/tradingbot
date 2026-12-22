@@ -165,10 +165,9 @@ def select_universe(m: Market, cik: np.ndarray) -> np.ndarray:
     group = pd.factorize(cik)[0]
     for a, b in zip(first, np.r_[first[1:], T]):
         v = np.where(good[a], m.adv[a], 0.0)
-        best = np.zeros(group.max() + 1)
-        np.maximum.at(best, group, v)
-        v = np.where(v >= best[group], v, 0.0)
-        pick = np.argsort(-v)[:UNIVERSE_SIZE]
+        order = np.argsort(-v, kind="stable")
+        # the most traded share of each company; after a change of ticker Yahoo lists the same share twice
+        pick = order[np.sort(np.unique(group[order], return_index=True)[1])][:UNIVERSE_SIZE]
         out[a:b, pick[v[pick] > 0]] = True
     return out & quoted & whole
 

@@ -36,6 +36,16 @@ def test_two_runs_at_once_are_refused(bot):
     assert jobs._guarded("Danach", lambda: ran.append(1)) and ran == [1]
 
 
+def test_a_second_scheduler_is_refused_but_runs_go_on(bot, tmp_path):
+    with jobs.alone(tmp_path / "scheduler.lock", "läuft schon"):
+        with pytest.raises(jobs.Busy, match="läuft schon"):
+            with jobs.alone(tmp_path / "scheduler.lock", "läuft schon"):
+                pass
+        assert jobs._guarded("Morgenlauf", lambda: None)
+    with jobs.alone(tmp_path / "scheduler.lock"):
+        pass
+
+
 def test_a_failure_is_reported_and_frees_the_lock(bot):
     def broken():
         raise ValueError("kaputt")

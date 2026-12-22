@@ -22,8 +22,13 @@ MOST_TRADED = 2000          # 1,500 are tradable; the rest are candidates for th
 BENCH = ["SPY"]
 
 
-def _state() -> dict:
+def read_state() -> dict:
+    """When which source was last looked through."""
     return json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {}
+
+
+def write_state(**done: str) -> None:
+    STATE.write_text(json.dumps(read_state() | done), encoding="utf-8")
 
 
 def activity() -> pd.DataFrame:
@@ -76,14 +81,13 @@ def update_macro(log=print) -> None:
 
 def update_accounts(log=print) -> None:
     """New quarterly and annual accounts of companies that filed since the last run."""
-    s = _state()
     now = pd.Timestamp.now(tz="UTC")
-    since = pd.Timestamp(s.get("accounts") or fundamentals.load()["filed"].max().tz_localize("UTC"))
+    since = pd.Timestamp(read_state().get("accounts") or fundamentals.load()["filed"].max().tz_localize("UTC"))
     since = max(since - pd.Timedelta(days=2), now - pd.Timedelta(days=100))
     ciks = pd.read_csv(sec_events.CIK_FILE, dtype=str, keep_default_na=False).drop_duplicates("symbol")
     todo = ciks.loc[ciks["cik"].isin(news_live.recent_filers(("10-Q", "10-K"), since)), "symbol"].tolist()
     n = fundamentals.update(todo, ciks)
-    STATE.write_text(json.dumps({**s, "accounts": now.isoformat()}), encoding="utf-8")
+    write_state(accounts=now.isoformat())
     log(f"  Bilanzen: {len(todo)} Firmen neu gemeldet, {number(n)} neue Werte")
 
 

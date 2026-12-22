@@ -214,6 +214,25 @@ def load() -> pd.DataFrame:
 
 # ------------------------------------------------------------------ live ----
 
+def _filings(http: requests.Session, cik: str, since: pd.Timestamp, pause: float):
+    """The SEC's list of a company's filings, page by page; the first page holds the last 1,000."""
+    page, older = f"CIK{cik}.json", []
+    while page:
+        try:
+            r = http.get(f"https://data.sec.gov/submissions/{page}", timeout=15)
+            r.raise_for_status()
+            d = r.json()
+            if "filings" in d:
+                older = [f["name"] for f in d["filings"]["files"] if f["filingTo"] >= str(since.date())]
+                d = d["filings"]["recent"]
+            yield d
+        except (requests.RequestException, KeyError, ValueError):
+            return
+        finally:
+            time.sleep(pause)
+        page = older.pop(0) if older else None
+
+
 def fetch_recent(symbols: list[str], since: pd.Timestamp, pause: float = 0.12) -> pd.DataFrame:
     """New 8-Ks straight from the SEC (polite: below 10 requests per second)."""
     ciks = pd.read_csv(CIK_FILE, dtype=str) if CIK_FILE.exists() else cik_map(symbols)
@@ -223,15 +242,7 @@ def fetch_recent(symbols: list[str], since: pd.Timestamp, pause: float = 0.12) -
     rows = []
     with requests.Session() as http:
         http.headers.update(USER_AGENT)
-        for sym, cik in zip(first["symbol"], first["cik"]):
-            try:
-                r = http.get(f"https://data.sec.gov/submissions/CIK{cik}.json", timeout=15)
-                r.raise_for_status()
-                rec = r.json()["filings"]["recent"]
-            except (requests.RequestException, KeyError, ValueError):
-                continue
-            finally:
-                time.sleep(pause)
+        for sym, cik, rec in ((s, c, d) for s, c in zip(first["symbol"], first["cik"]) for d in _filings(http, c, since, pause)):
             for form, items, acc, stamp, doc in zip(rec["form"], rec["items"], rec["accessionNumber"],
                                                     rec["acceptanceDateTime"], rec["primaryDocument"]):
                 if form != "8-K":

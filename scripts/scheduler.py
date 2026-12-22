@@ -66,4 +66,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        with jobs.alone(jobs.SCHEDULER, "Der Zeitplaner läuft schon, ein zweiter wird nicht gebraucht."):
+            main()
+    except jobs.Busy as e:
+        print(e)

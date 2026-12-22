@@ -7,17 +7,19 @@ import traceback
 import warnings as py_warnings
 from contextlib import contextmanager
 from datetime import datetime
+from pathlib import Path
 
 import pandas as pd
 
 import config
 from src import machine
-from src.data import calendar, names, refresh
+from src.data import calendar, listings, refresh
 from src.explain import analyst
 from src.runtime import daily, notify, paper
 
 LOG = config.JOURNAL_DIR / "bot.log"
 LOCK = config.JOURNAL_DIR / "run.lock"
+SCHEDULER = config.JOURNAL_DIR / "scheduler.lock"
 
 
 def log(msg: str) -> None:
@@ -26,10 +28,14 @@ def log(msg: str) -> None:
         f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {msg.strip()}\n")
 
 
+class Busy(RuntimeError):
+    """Another program is already doing this."""
+
+
 @contextmanager
-def alone():
+def alone(lock: Path | None = None, busy: str = "es läuft gerade schon ein anderer Lauf"):
     """Only one run at a time, even across programs: two would overwrite each other's orders."""
-    with LOCK.open("a+") as f:
+    with (lock or LOCK).open("a+") as f:
         f.seek(0)
         try:
             if os.name == "nt":
@@ -39,7 +45,7 @@ def alone():
                 import fcntl
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            raise RuntimeError("es läuft gerade schon ein anderer Lauf") from None
+            raise Busy(busy) from None
         try:
             yield
         finally:
@@ -91,9 +97,12 @@ def evening(update: bool = True) -> bool:
 
 
 def weekly() -> bool:
-    """Less traded companies, new names: once a week is enough."""
+    """New tickers, new companies and the less traded ones: once a week is enough."""
     def job() -> None:
-        names.update()
+        try:
+            listings.update(log)
+        except Exception as e:  # noqa: BLE001  the prices are more important
+            log(f"  ! Firmenregister nicht abgeglichen: {type(e).__name__}: {e}")
         refresh.update_all(tuple(paper.load_state().positions), everything=True, log=log)
     return _guarded("Wochenlauf", job)
 

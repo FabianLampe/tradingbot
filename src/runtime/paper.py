@@ -213,6 +213,41 @@ def open_orders(path: Path = DB) -> pd.DataFrame:
         return pd.read_sql_query("SELECT * FROM orders WHERE status = 'offen' ORDER BY ABS(value) DESC", c)
 
 
+def symbols(path: Path = DB) -> set[str]:
+    """Shares the account holds or is about to trade."""
+    return (set(load_state(path).positions) | set(open_orders(path)["symbol"])) - {CORE, LEVERED}
+
+
+def in_order(moves: dict[str, str]) -> list[tuple[str, str]]:
+    """Renames in an order in which nobody takes a ticker before its earlier owner has left it."""
+    todo, out = dict(moves), []
+    while todo:
+        old = next((s for s, t in todo.items() if t not in todo), next(iter(todo)))
+        out.append((old, todo.pop(old)))
+    return out
+
+
+def rename(moves: dict[str, str], path: Path = DB) -> None:
+    """A company got a new ticker: positions, open orders and running trades go on under the new one."""
+    if not moves:
+        return
+    with connect(path) as c:
+        r = c.execute("SELECT day, positions_json, marks_json FROM account ORDER BY day DESC LIMIT 1").fetchone()
+        if r is not None:
+            held, marks = json.loads(r["positions_json"]), json.loads(r["marks_json"])
+            for old, new in in_order(moves):
+                if old in held:
+                    held[new] = held.pop(old) + held.get(new, 0.0)
+                if old in marks:
+                    marks[new] = max(marks.pop(old), marks.get(new, ""))
+            c.execute("UPDATE account SET positions_json = ?, marks_json = ? WHERE day = ?",
+                      (json.dumps(held), json.dumps(marks), r["day"]))
+        for old, new in in_order(moves):
+            c.execute("UPDATE orders SET symbol = ? WHERE symbol = ? AND status = 'offen'", (new, old))
+            c.execute("UPDATE trades SET symbol = ? WHERE symbol = ? AND closed IS NULL", (new, old))
+            c.execute("UPDATE OR IGNORE opinions SET symbol = ? WHERE symbol = ?", (new, old))
+
+
 def table(name: str, path: Path = DB) -> pd.DataFrame:
     if name not in ("account", "orders", "trades", "opinions"):
         raise ValueError(name)

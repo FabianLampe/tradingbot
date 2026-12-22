@@ -520,7 +520,8 @@ def import_archives(verbose: bool = True) -> pd.DataFrame:
     pick = ((rank < POOL) & (table > 0)).any(1)
     chosen = {s for s, p in zip(all_names, pick) if p} | (have & set(shares))
     log(f"jemals unter den {POOL} umsatzstärksten: {len(chosen):,} (davon verschwunden: {len(chosen & gone):,})")
-    drop = _renamed({s: shares[s]["close"] for s in chosen}, gone)
+    # after a change of ticker Yahoo lists the share under both for a while; the SEC knows only the new one
+    drop = _renamed({s: shares[s]["close"] for s in chosen}, gone | {s for s in chosen if s not in today})
     chosen -= set(drop)
     log(f"Umbenennungen erkannt (doppelt geführt): {len(drop)}")
     until |= {s: (new, shares[s].index[-1]) for s, new in drop.items()}

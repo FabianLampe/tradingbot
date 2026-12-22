@@ -82,6 +82,21 @@ def test_archive_pieces_are_brought_onto_one_basis():
     pd.testing.assert_frame_equal(price_archive.one_basis(clean), clean, check_exact=False)      # nothing to repair
 
 
+def test_a_share_listed_twice_counts_once(market, monkeypatch):
+    """After Fluidigm became TRLN, Yahoo went on listing LAB with the same prices and the same turnover."""
+    reports = pd.DataFrame([(s, pd.Timestamp(d, tz="UTC"), "2.02") for s in market.ids for d in market.days[::60]],
+                           columns=["symbol", "known_at", "item"])
+    monkeypatch.setattr(panel.sec_events, "load", lambda: reports)
+    monkeypatch.setattr(panel, "_quoted_price", lambda m: panel.lag(m.px))
+    m = dataclasses.replace(market, adv=market.adv.copy())
+    m.adv[:, 8] = m.adv[:, 7]
+    m.adv[:, 9] = 2 * m.adv[:, 10]
+    company = np.array([str({8: 7, 10: 9}.get(i, i)) for i in range(len(m.ids))])
+    u = panel.select_universe(m, company)
+    assert u[300:, [7, 8]].sum(1).max() == 1 and u[300:, 7].any()
+    assert u[300:, 9].any() and not u[:, 10].any()          # otherwise the most traded share class
+
+
 def test_a_share_with_a_broken_history_is_not_traded_for_a_year(market, monkeypatch):
     """1:50 split missing in the source: the "gain" must not make it a momentum winner."""
     m = dataclasses.replace(market, px=market.px.copy(), adv=market.adv.copy())

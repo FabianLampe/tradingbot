@@ -8,13 +8,13 @@
 |---|---|
 | 14:31, an Börsentagen | **Morgenlauf**, etwa 8 Minuten: Nachrichten der Nacht lesen, 1.500 Firmen bewerten, Orders für die Eröffnung um 15:30 Uhr aufschreiben |
 | 22:45, an Börsentagen | **Abendlauf**: Orders zu den echten Eröffnungskursen abrechnen, Konto bewerten, vorläufigen Plan für morgen machen |
-| Samstag, 10:00 | **Wochenlauf**: selten gehandelte Firmen und neue Namen nachladen |
+| Samstag, 10:00 | **Wochenlauf**, etwa 10 Minuten: neue Börsenkürzel und Firmen übernehmen, selten gehandelte Aktien nachladen |
 
 - Die Uhrzeiten richten sich nach New York. In den Wochen, in denen die Zeitumstellung in den USA und in Europa auseinanderliegt, ist alles eine Stunde früher.
 - Der Rechner muss um 14:31 Uhr an sein. War er aus, holt der Zeitplaner den Lauf beim Start nach, solange die Eröffnung noch erreichbar ist (bis 15:15 Uhr). Danach gilt der vorläufige Plan vom Vorabend.
 - Damit der Bot nach jedem Neustart von selbst läuft: Windows-Taste + R, `shell:startup` eingeben und dort eine Verknüpfung zu `start.bat` ablegen.
-- Neue Börsenkürzel und neu an die Börse gekommene Firmen lernt der Bot nur beim Neuaufbau der Daten kennen. Alle paar Monate am Wochenende die Fenster schließen, `python scripts/build_history.py` laufen lassen (etwa 30 Minuten) und danach `start.bat` wieder starten.
-- Zwei Läufe gleichzeitig sind gesperrt. `start.bat` aus Versehen doppelt zu starten schadet also nicht.
+- Bekommt eine Firma ein neues Börsenkürzel oder kommt sie neu an die Börse, trägt der Wochenlauf das selbst nach, auch im Übungskonto. Neue Firmen kommen dazu, sobald sie zu den 2.000 meistgehandelten gehören und Quartalszahlen gemeldet haben.
+- Es läuft immer nur ein Zeitplaner und nur ein Lauf auf einmal. `start.bat` aus Versehen doppelt zu starten schadet also nicht.
 
 ### Zweitmeinung des Sprachmodells
 

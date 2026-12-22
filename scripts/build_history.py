@@ -28,7 +28,7 @@ import requests  # noqa: E402
 
 import config  # noqa: E402
 from src import machine  # noqa: E402
-from src.data import (fundamentals, insiders, names, news_archive, news_live, prices, refresh,  # noqa: E402
+from src.data import (fundamentals, insiders, listings, names, news_archive, news_live, prices, refresh,  # noqa: E402
                       sec_events, universe, us_universe)
 from src.features.text_encoder import encode_missing  # noqa: E402
 
@@ -184,8 +184,11 @@ def build(online: bool) -> None:
     elif not (config.PRICES_DIR / "SPY.parquet").exists():
         sys.exit("Der Kurs des S&P 500 fehlt. Bitte einmal ohne --nur-bauen starten.")
     say("Kurse und Register der umsatzstärksten US-Firmen")
+    before = us_universe.registry() if us_universe.REGISTRY.exists() else None
     reg = us_universe.import_archives()
     symbols = reg["symbol"].tolist()
+    if before is not None:
+        listings.follow_account(before)
     if online:
         say("Kurse neuer Firmen mit Aktiensplits direkt von Yahoo")
         say(f"{len(us_universe.refetch_split(reg.attrs['written']))} Firmen ersetzt")
@@ -208,6 +211,7 @@ def build(online: bool) -> None:
     encode_missing(news["title"].tolist())
     if online:
         say("Lücke zwischen Archiven und heute schließen")
+        listings.update()
         for w in refresh.update_all(everything=True):
             say(f"Achtung: {w}")
     say("fertig. Weiter mit: python scripts/run_backtest.py")
