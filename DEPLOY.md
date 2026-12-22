@@ -1,188 +1,78 @@
-# Deployment — Trading Bot auf deinem GPU-Server
+# Betrieb
 
-Vollständige Anleitung für den Server (4× 32 GB GPU, 1 TB RAM).
+## Auf dem eigenen PC (Windows)
 
----
+`start.bat` doppelklicken. Es öffnen sich zwei kleine Fenster in der Taskleiste (Zeitplaner und Dashboard) und die Seite http://localhost:8501. Solange die Fenster offen sind, läuft alles von allein.
 
-## Voraussetzungen auf dem Server
+| Uhrzeit in Deutschland | Was passiert |
+|---|---|
+| 14:31, an Börsentagen | **Morgenlauf**, etwa 8 Minuten: Nachrichten der Nacht lesen, 1.500 Firmen bewerten, Orders für die Eröffnung um 15:30 Uhr aufschreiben |
+| 22:45, an Börsentagen | **Abendlauf**: Orders zu den echten Eröffnungskursen abrechnen, Konto bewerten, vorläufigen Plan für morgen machen |
+| Samstag, 10:00 | **Wochenlauf**: selten gehandelte Firmen und neue Namen nachladen |
+
+- Die Uhrzeiten richten sich nach New York. In den Wochen, in denen die Zeitumstellung in den USA und in Europa auseinanderliegt, ist alles eine Stunde früher.
+- Der Rechner muss um 14:31 Uhr an sein. War er aus, holt der Zeitplaner den Lauf beim Start nach, solange die Eröffnung noch erreichbar ist (bis 15:15 Uhr). Danach gilt der vorläufige Plan vom Vorabend.
+- Damit der Bot nach jedem Neustart von selbst läuft: Windows-Taste + R, `shell:startup` eingeben und dort eine Verknüpfung zu `start.bat` ablegen.
+- Neue Börsenkürzel und neu an die Börse gekommene Firmen lernt der Bot nur beim Neuaufbau der Daten kennen. Alle paar Monate am Wochenende die Fenster schließen, `python scripts/build_history.py` laufen lassen (etwa 30 Minuten) und danach `start.bat` wieder starten.
+- Zwei Läufe gleichzeitig sind gesperrt. `start.bat` aus Versehen doppelt zu starten schadet also nicht.
+
+### Zweitmeinung des Sprachmodells
+
+Dafür muss [Ollama](https://ollama.com) laufen und das Modell einmal geladen sein: `ollama pull gemma4:26b-a4b-it-qat` (passt auf 16 GB Grafikspeicher). Ohne Ollama fehlen nur die Kommentare, die Orders sind dieselben.
+
+### Nachrichten aufs Handy
+
+Bei Telegram @BotFather anschreiben, mit `/newbot` einen Bot anlegen und Token und Chat-Nummer in die Datei `.env` eintragen (Vorlage: `.env.example`). Danach kommen die Orders morgens und der Kontostand abends als Nachricht. Wer auch Fragen stellen will (`/heute`, `/depot`, `/konto`), startet zusätzlich `python -m app.telegram_bot`.
+
+## Auf einem Linux-Server mit Docker
+
+Die Dateien sind an den neuen Bot angepasst, aber **noch nicht auf einem Server ausprobiert**. Nötig sind Docker, der NVIDIA-Treiber und das [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html). Eine Grafikkarte reicht.
 
 ```bash
-# Linux mit NVIDIA-Treibern
-nvidia-smi                    # muss alle 4 GPUs zeigen
-
-# Docker + NVIDIA Container Toolkit
-sudo apt-get install docker.io docker-compose
-distribution=$(. /etc/os-release; echo $ID$VERSION_ID)
-curl -s -L https://nvidia.github.io/libnvidia-container/gpgkey | sudo apt-key add -
-curl -s -L https://nvidia.github.io/libnvidia-container/$distribution/libnvidia-container.list | \
-    sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list
-sudo apt-get update && sudo apt-get install -y nvidia-container-toolkit
-sudo systemctl restart docker
-
-# Test
-docker run --rm --gpus all nvidia/cuda:12.4.1-runtime-ubuntu22.04 nvidia-smi
-```
-
----
-
-## Erstes Deployment
-
-```bash
-# 1. Code auf den Server kopieren
-rsync -avz --exclude data --exclude .venv --exclude .git \
-    "c:/Users/fabia/Tranding bot/" user@server:/srv/trading-bot/
+# 1. Code und Daten kopieren (die Daten vom PC mitzunehmen spart den langen Neuaufbau)
+rsync -av --exclude .venv --exclude .git --exclude data/raw ./ user@server:/srv/trading-bot/
 ssh user@server
 cd /srv/trading-bot
+cp -n .env.example .env
 
-# 2. .env anlegen
-cp .env.example .env
-nano .env                     # Keys eintragen (siehe unten)
-
-# 3. Image bauen (~5–10 Min beim ersten Mal)
+# 2. Starten
 docker compose build
-
-# 4. Erst-Daten ziehen (Notebooks 01 + 02 + 03 laufen lassen)
-# Variante A: lokal vorbereiten und per rsync hochladen
-# Variante B: direkt auf dem Server in einem Container
-docker compose run --rm dashboard python -c "
-import sys; sys.path.insert(0, '.')
-from src.data import universe, prices, macro
-prices.download_and_cache(universe.etf_symbols())   # ETFs first (klein, schnell)
-df = macro.fetch_panel(start='2005-01-01')
-df.to_parquet('data/macro/fred_panel.parquet')
-print('Daten gezogen.')
-"
-
-# 5. Erstes Modell trainieren + Backtest
-docker compose run --rm scheduler python scripts/run_backtest.py --universe etfs
-
-# 6. Alle Services starten
-docker compose up -d
-
-# 7. Logs anschauen
+docker compose up -d                        # Zeitplaner und Dashboard
+docker compose --profile telegram up -d     # zusätzlich die Telegram-Antworten
 docker compose logs -f scheduler
 ```
 
----
+Das Dashboard ist absichtlich nur vom Server selbst erreichbar, denn es hat keine Anmeldung. Vom eigenen Rechner aus geht es durch einen Tunnel: `ssh -L 8501:localhost:8501 user@server`, danach http://localhost:8501 öffnen.
 
-## Welche API-Keys du wirklich brauchst
+Der Bot darf nur an **einem** Ort laufen. Zwei Kopien führen zwei verschiedene Übungskonten.
 
-| Service | Pflicht? | Kosten | Wofür |
-|---|---|---|---|
-| `FINNHUB_API_KEY` | empfohlen | gratis | Company-News |
-| `FRED_API_KEY` | empfohlen | gratis | Makrodaten (VIX, Fed-Funds, …) |
-| `REDDIT_CLIENT_ID/SECRET` | optional | gratis | Reddit-Whitelist (Phase 3c) |
-| `ANTHROPIC_API_KEY` | optional | ~$0.01/Postmortem | LLM-Fehleranalyse |
-| `TELEGRAM_BOT_TOKEN/CHAT_ID` | optional | gratis | Push-Empfehlungen |
+## Wichtige Dateien
 
-Ohne Telegram/LLM/Reddit läuft der Bot, du verlierst nur diese Features.
-
----
-
-## Services & Ports
-
-Nach `docker compose up -d`:
-
-| Container | Was | Wo erreichbar |
+| Ort | Inhalt | sichern? |
 |---|---|---|
-| `tb-dashboard` | Streamlit UI | http://server:8501 |
-| `tb-telegram` | Telegram Bot Listener | Telegram-App |
-| `tb-scheduler` | Daily 22:30 + Pre-Market 14:30 | nur Logs |
+| `data/journal/paper.sqlite` | Übungskonto: alle Orders, Käufe, Verkäufe, Kontostände, Noten des Sprachmodells | **ja** |
+| `data/news/live.parquet` | selbst gesammelte Schlagzeilen, sonst nirgends zu bekommen | **ja** |
+| `config/bot.yaml`, `.env` | Einstellungen und Schlüssel | **ja** |
+| `data/journal/bot.log` | was wann gelaufen ist, samt Fehlern | nein |
+| der Rest von `data/` | Kurse, Bilanzen, Archive | nein, `python scripts/build_history.py` baut ihn neu |
 
-**Dashboard absichern:** Port 8501 nicht direkt ins Internet öffnen. Stattdessen:
-```bash
-# SSH-Tunnel von deinem Laptop
-ssh -L 8501:localhost:8501 user@server
-# dann lokal http://localhost:8501 aufrufen
-```
-Oder einen Reverse-Proxy mit HTTPS + Basic-Auth davorschalten (caddy / nginx).
+## Wenn etwas nicht klappt
 
----
-
-## Daten initial vollständig laden
-
-ETF-Universum reicht zum Testen. Für Produktiveinsatz S&P 500 + News:
-
-```bash
-# Im scheduler-Container starten (hat GPUs für FinBERT)
-docker compose exec scheduler bash
-
-# Innerhalb des Containers:
-python scripts/run_daily.py --universe sp500    # 1× komplett ziehen
-python scripts/ingest_edgar.py --universe sp500 --limit 2 --email DEINEMAIL@example.com
-exit
-```
-
-EDGAR-Ingest läuft ~2 Stunden für alle 500 Tickers (SEC erlaubt nur 1 req/s).
-
----
-
-## Monitoring
-
-```bash
-docker compose logs -f                      # alle Services
-docker compose logs -f scheduler            # nur scheduler
-docker compose ps                           # Container-Status
-docker stats                                # CPU/RAM/GPU live
-
-# Disk
-du -sh /srv/trading-bot/data/*
-# typische Größen nach 1 Monat:
-#   data/prices/    150 MB
-#   data/news/      50 MB
-#   data/macro/     <1 MB
-#   data/edgar/     5 GB    (komprimiert ~1 GB)
-#   data/knowledge/ 500 MB  (Chroma vector store)
-#   data/journal/   ~10 MB  (SQLite, wächst langsam)
-```
-
----
-
-## Updates ausrollen
-
-```bash
-cd /srv/trading-bot
-git pull   # falls du es per Git deployst — sonst rsync wie oben
-docker compose build
-docker compose up -d --force-recreate
-```
-
-Daten und Modelle überleben Restarts (durch das Volume-Mount auf `./data`).
-
----
-
-## Backup
-
-Wichtig sind nur diese drei Verzeichnisse:
-```bash
-tar czf trading-bot-backup-$(date +%F).tar.gz \
-    /srv/trading-bot/data/journal \
-    /srv/trading-bot/data/models \
-    /srv/trading-bot/.env
-```
-Alles andere kann jederzeit neu heruntergeladen werden.
-
----
-
-## Troubleshooting
-
-| Symptom | Wahrscheinliche Ursache | Fix |
+| Was du siehst | Woran es liegt | Was hilft |
 |---|---|---|
-| Dashboard zeigt „Noch keine Empfehlungen" | Daily-Run noch nie gelaufen | `docker compose exec scheduler python scripts/run_daily.py` |
-| FinBERT nutzt CPU statt GPU | NVIDIA-Toolkit fehlt im Container | `nvidia-smi` im Container testen, ggf. Toolkit neu installieren |
-| Telegram Bot reagiert nicht | falsche `TELEGRAM_CHAT_ID` | nochmal `getUpdates`-URL aufrufen |
-| Backtest sehr langsam | volle S&P 500 statt ETFs | `--universe etfs` für Tests |
-| EDGAR-Ingest bricht ab | SEC blockiert (User-Agent) | `--email DEINE_ECHTE@example.com` setzen |
-| OOM bei FinBERT | Batch-Size zu hoch | `FinBERTScorer(batch_size=32)` |
+| Dashboard zeigt „vorläufig“ | Der Morgenlauf hat noch nicht stattgefunden | bis 14:40 Uhr warten oder `python scripts/run_premarket.py` |
+| „Kurse vom … fehlen“ | Yahoo liefert noch nicht oder bremst | der Abendlauf versucht es um 0:00 Uhr noch einmal, sonst später von Hand |
+| „es läuft gerade schon ein anderer Lauf“ | Zeitplaner und Handstart gleichzeitig | den ersten zu Ende laufen lassen |
+| „Orders … sind noch nicht abgerechnet“ | Der Abendlauf vom Vortag fehlt | `python scripts/run_daily.py`, danach noch einmal |
+| Keine Kommentare zu den Aktien | Ollama läuft nicht | Ollama starten, der nächste Morgenlauf füllt sie |
+| Alles sehr langsam | PyTorch ohne Grafikkarte installiert | PyTorch wie in der README beschrieben neu installieren |
 
----
+## Echtes Geld
 
-## Live-Modus aktivieren (NACH 6 Monaten Paper-Trading!)
+Der Bot schickt keine Orders an einen Broker, und das ist Absicht: Für einen Vorteil gegenüber einem einfachen Indexfonds gibt es bisher keinen Beweis (siehe [ERGEBNISSE.md](ERGEBNISSE.md)). Wer seine Liste trotzdem von Hand nachbaut, sollte vorher Folgendes wissen:
 
-Der Bot ist standardmäßig nur **Empfehlungs-System**. Um echte Orders auszulösen:
-1. Broker-Anbindung implementieren (z.B. `ib_insync` für Interactive Brokers)
-2. Position-Sizing-Modul mit deinem realen Kapital ergänzen
-3. Stop-Loss-Logik in den Broker übergeben
-
-Diese Schritte sind **bewusst nicht** automatisch enthalten — Live-Trading
-braucht eine bewusste Einzelentscheidung.
+- **Leerverkäufe und Hebel** gehen für Privatanleger praktisch nur über CFDs. Beim Kauf zahlt man dafür Geldmarktzins plus rund 3 % pro Jahr, beim Leerverkauf bekommt man Geldmarktzins minus rund 3 %. Der Bot rechnet das ein.
+- **Kleine Beträge**: Bei 1.000 € ist eine Position 10 bis 30 € groß. Das geht nur mit Bruchstücken von Aktien und ohne feste Gebühr je Order. Schon 1 € Gebühr je Order würde alles auffressen.
+- **SPY und UPRO** können Privatanleger in Deutschland in der Regel nicht kaufen, weil das vorgeschriebene Informationsblatt fehlt. Entsprechungen sind ein gewöhnlicher S&P-500-ETF und der WisdomTree S&P 500 3x Daily Leveraged (IE00B7Y34M31) oder der Xtrackers S&P 500 2x Leveraged Daily Swap (LU0411078552). Beim zweiten in `config/bot.yaml` die Zeile `etf_lever: 2` setzen. Die Kosten vorher im Basisinformationsblatt prüfen: Für das dreifache Produkt nennen verschiedene Portale 0,75 bis 3,8 % pro Jahr, der Bot rechnet mit 2,5 %.
+- **Steuern, Wechselkurs und Umtauschgebühren** sind in keiner Zahl enthalten. Der Bot schichtet viel um, deshalb wird fast jeder Gewinn sofort versteuert.
+- **Verluste**: Auf der eingestellten höchsten Stufe waren es im Test zeitweise 26 %. In einer langen Krise können es auch 50 % sein.
