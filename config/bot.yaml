@@ -1,0 +1,27 @@
+# Einstellungen des Bots. Festgelegt am 22.12.2026, BEVOR der Schlusstest
+# (19.12.2025 bis 18.12.2026) zum ersten Mal gerechnet wurde.
+
+# Risikostufe: wie viel Marktrisiko das Konto in ruhigen, steigenden Märkten trägt.
+#   1.0 = vorsichtig    1.5 = offensiv    2.0 = maximal
+# Mehr als 2.0 brachte in 75 Jahren kaum noch mehr Ertrag, aber viel größere Einbrüche.
+risk_level: 2.0
+
+# Aktienauswahl
+shares_per_side: 25        # so viele Käufe und so viele Leerverkäufe
+min_share_of_picks: 0.30   # mindestens 30 % des Geldes in ausgewählte Aktien
+max_share_of_picks: 0.50
+max_short: 0.50            # Leerverkäufe höchstens 50 % des Kontos
+short_risk: 0.08           # so viel Schwankung pro Jahr dürfen sie höchstens beitragen
+
+# Hebel über einen ETF, der die Tagesbewegung des S&P 500 verdreifacht (2 oder 3)
+etf_lever: 3
+
+# täglich umschichten: null | nur einmal pro Woche: 0 = montags ... 4 = freitags
+trade_weekday: null
+
+# Kosten, mit denen gerechnet wird
+cfd_interest: 0.03         # Aufschlag des Brokers auf den Geldmarktzins pro Jahr
+cost_factor: 1.0           # 1.0 = 4 bis 10 Hundertstel Prozent je Handel, nach Umsatz der Aktie
+
+# Übungskonto
+start_capital: 1000
