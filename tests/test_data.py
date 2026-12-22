@@ -56,6 +56,17 @@ def test_histories_without_overlap_are_reloaded():
     assert prices.merge_history(a, b) is None
 
 
+def test_a_reload_never_loses_history():
+    """Yahoo suddenly knew only one day of MarketAxess: 15 years of prices were gone."""
+    d = pd.bdate_range("2024-01-01", periods=60)
+    old = _frame(d[:50], np.linspace(100, 110, 50))
+    kept = prices.never_shorter(old, _frame(d[50:51], [111]))
+    assert len(kept) == 51 and kept["close"].iloc[-1] == 111 and kept["close"].iloc[0] == 100
+    assert prices.never_shorter(old, _frame(d[50:51], [11])) is old                    # a jump: not the same basis
+    assert len(prices.never_shorter(old, _frame(d, np.linspace(50, 56, 60)))) == 60     # a complete reload replaces all
+    assert len(prices.never_shorter(old, _frame(d[45:], np.linspace(54, 56, 15)))) == 60
+
+
 def test_archive_pieces_are_brought_onto_one_basis():
     """FNSPID files consist of downloads from different years, joined on 2020-07-06."""
     days = pd.DatetimeIndex(["2020-06-30", "2020-07-01", "2020-07-02", "2020-07-06", "2020-07-07", "2020-07-08"])

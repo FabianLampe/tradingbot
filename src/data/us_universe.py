@@ -7,10 +7,15 @@ follows traded value *at the time*, never today's list, and it contains
 companies that have since been bought, gone bankrupt, left the index or changed
 their name.
 
-`import_archives()` builds the registry data/meta/us_companies.csv and one price
-file per company from two open archives. The registry knows, per price series:
+`import_archives()` builds three things from two open price archives:
 
-  symbol, source, first, last, cik, name, sector, industry
+  data/meta/us_companies.csv   the register: symbol, source, cik, name, sic, sector, industry
+  data/meta/tickers.csv        whom a ticker meant from when until when, if it was not always the same
+  data/prices/*.parquet        one price file per company
+
+Tickers are no identity: they are changed, sold and reused. Who is behind a price
+series is decided by the SEC number and tested by the market itself: a share moves
+on the days on which its own company reports (see `evidence`).
 """
 from __future__ import annotations
 
@@ -24,8 +29,9 @@ import numpy as np
 import pandas as pd
 
 import config
-from src.data import companies, price_archive, prices, sec_events, universe
-from src.data.price_archive import one_basis
+from src import machine
+from src.data import companies, prices, sec_events, universe
+from src.data.price_archive import FNSPID_JOINTS, clean, one_basis
 from src.storage import db
 
 RAW = config.DATA_DIR / "raw"
@@ -36,8 +42,6 @@ START = "2011-12-23"
 POOL = 2000                       # wider than the 1,500 that are finally traded
 _COLS = ["open", "high", "low", "close", "adj_close", "volume"]
 CERTAIN = 1.5                     # evidence() needed to accept a company: 2 % of the true ones fail, 5 % of wrong ones pass
-# The ticker belonged to another company before that day.
-SINCE = {"DLPH": "2017-12-05"}
 
 
 # ------------------------------------------------------------- readers ----
@@ -127,7 +131,7 @@ def _with_dividends(df: pd.DataFrame, cash: pd.Series | None) -> pd.DataFrame:
 # ----------------------------------------------------- company identities ----
 
 def ticker_to_cik() -> tuple[dict[str, str], pd.DataFrame]:
-    """Current tickers -> CIK, and which CIK used which ticker in which year (columns tk, cik, year, n, last).
+    """Current tickers -> CIK, and which CIK used which ticker in which year (columns tk, cik, year, n, first, last).
 
     The table comes from the file names of SEC documents, which start with the
     ticker the company had at the time (twtr-20221027.htm).
@@ -140,7 +144,7 @@ def ticker_to_cik() -> tuple[dict[str, str], pd.DataFrame]:
         d = d[d["year"] >= "2013"]
         d["tk"] = d["primary_document"].fillna("").str.lower().str.extract(r"^([a-z]{1,5})-?_?\d{8}")[0].str.upper()
         parts.append(d.dropna(subset=["tk"])[["tk", "cik", "year", "filing_date"]])
-    used = pd.concat(parts).groupby(["tk", "cik", "year"])["filing_date"].agg(n="size", last="max").reset_index()
+    used = pd.concat(parts).groupby(["tk", "cik", "year"])["filing_date"].agg(n="size", first="min", last="max").reset_index()
     return cur, used.astype({"year": int})
 
 
@@ -215,11 +219,15 @@ class Identities:
 
     def filed(self, name: str, number: str) -> tuple[np.ndarray, np.ndarray]:
         """Days of all reports of a company and its predecessors, and which brought results."""
-        more = [*sec_events.GONE.get(name, []), *sec_events.JOINT.get(name, [])]
-        known = [self.reports[c] for c in {number, *(sec_events._pad(c.partition("@")[0]) for c in more)} if c in self.reports]
-        if not known:
-            return np.array([], "datetime64[D]"), np.array([], bool)
-        return np.concatenate([d for d, _ in known]), np.concatenate([r for _, r in known])
+        spans = {c: (a, b) for c, a, b in sec_events.numbers(name, sec_events.GONE, sec_events.BEFORE, sec_events.JOINT)}
+        spans.setdefault(number, ("", ""))
+        days, results = [np.array([], "datetime64[D]")], [np.array([], bool)]
+        for c, (a, b) in spans.items():
+            if c in self.reports:
+                d, r = self.reports[c]
+                own = (d >= np.datetime64(a or "1990-01-01")) & (d < np.datetime64(b or "2200-01-01"))
+                days.append(d[own]); results.append(r[own])
+        return np.concatenate(days), np.concatenate(results)
 
     def fits(self, name: str, number: str, f: pd.DataFrame) -> tuple[int, float]:
         """(results reported while the share traded, evidence that they are its own)."""
@@ -241,7 +249,7 @@ class Identities:
         usual = then.index[0] if len(then) and then.iloc[0] >= 0.8 * then.sum() else None    # one company used the ticker
         guess = [later, self.cur.get(ticker), *then.index[:3], *table.groupby("cik")["n"].sum().nlargest(2).index]
         if name in sec_events.GONE:
-            guess = [sec_events._pad(sec_events.GONE[name][0].partition("@")[0])]
+            guess = [sec_events.numbers(name, sec_events.GONE)[0][0]]
         best, top = None, CERTAIN
         for c in dict.fromkeys(g for g in guess if g):
             n, score = self.fits(name, c, f)
@@ -284,11 +292,6 @@ def _sectors(reg: pd.DataFrame) -> pd.DataFrame:
 
 # -------------------------------------------------------------- import ----
 
-def _quarter(d: np.ndarray) -> np.ndarray:
-    m = d.astype("datetime64[M]").astype(int)
-    return (m - m.min()) // 3
-
-
 def _owners(f: pd.DataFrame, joints: list | pd.DatetimeIndex = ()) -> list[pd.DataFrame]:
     """The parts of a price series that can belong to different companies. A long pause in
     trading means a new owner of the ticker; an FNSPID file also changes at its `joints`."""
@@ -313,7 +316,7 @@ def sort_by_owner(ticker: str, f: pd.DataFrame, now: pd.Series | None, who: Iden
     Each piece can belong to another owner of the ticker: "RDUS" is Schnitzer Steel, then
     Radius Health, then Schnitzer again.
     """
-    pieces = [p for p in _owners(f, price_archive.FNSPID_JOINTS) if len(p) >= 60]
+    pieces = [p for p in _owners(f, FNSPID_JOINTS) if len(p) >= 60]
     if now is not None:
         new = [(p, len(p.index.intersection(now.index)) >= 60) for p in pieces if not _same_share(p, now)]
         pieces = [q for q in (p if both else p[p.index < now.index[0]] for p, both in new) if len(q) >= 60]
@@ -395,7 +398,7 @@ def _renamed(series: dict[str, pd.Series], gone: set[str]) -> dict[str, str]:
     ret = np.full((len(grid), len(order)), np.nan, np.float32)
     for k, s in enumerate(order):
         ret[:, k] = series[s].pct_change(fill_method=None).reindex(grid).to_numpy(np.float32)
-    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    dev = machine.device()
     r = torch.from_numpy(ret).to(dev)
     out: dict[str, str] = {}
     for k, s in enumerate(order):
@@ -444,14 +447,14 @@ def import_archives(verbose: bool = True) -> pd.DataFrame:
         f.attrs["cik"] = number
         shares[s], source[s] = f, origin
 
-    for s in sorted(where):
+    for s in sorted(set(where) | have):
         if s in have:
             if s in official:
                 add(s, official[s], db.read_prices(s), "index")          # Yahoo itself, not the archive
             continue
         a, b = where[s]
         f = pd.DataFrame(val[a:b], columns=_COLS[:4] + ["volume"], index=pd.DatetimeIndex(date[a:b], name="date"))
-        f = f[(f["close"] > 0) & ~f.index.duplicated(keep="last")]
+        f = f[(f["close"] > 0) & (f.index >= db.SINCE.get(s, START)) & ~f.index.duplicated(keep="last")]
         parts = _owners(f)
         if not parts or (s not in official and s in today and s not in sec_events.GONE):
             continue
@@ -472,13 +475,15 @@ def import_archives(verbose: bool = True) -> pd.DataFrame:
         a, b = where.get(t, (0, 0))
         now = pd.Series(val[a:b, 3], index=pd.DatetimeIndex(date[a:b])) if t in where else None
         now = now[~now.index.duplicated()] if now is not None else None
-        for s, (number, d) in sort_by_owner(t, f[f.index >= SINCE.get(t, START)], now, who).items():
+        for s, (number, d) in sort_by_owner(t, f[f.index >= db.SINCE.get(t, START)], now, who).items():
             if s not in shares:
                 add(s, number, d, "fnspid")
     claims: dict[str, dict[str, pd.DataFrame]] = {}
     for s, f in shares.items():
         claims.setdefault(f.attrs["cik"], {})[s] = f
     until: dict[str, tuple[str, pd.Timestamp]] = {}          # old ticker -> (share it became, last day)
+    moved: dict[str, pd.Timestamp] = {}                      # living share -> last day under its old ticker
+    began = {s: f.index[0] for s, f in shares.items()}
     wrong = 0
     for claim in claims.values():
         bad, renamed = _same_claim(claim, who)
@@ -491,8 +496,9 @@ def import_archives(verbose: bool = True) -> pd.DataFrame:
                 add(f"{new}.OLD", number, first.copy(), "yahoo")
             f = f[f.index > g.index[-1]]
             g = g.assign(adj_close=g["adj_close"] * float(f["adj_close"].iloc[0] / f["close"].iloc[0]))
-            add(new, f.attrs["cik"], pd.concat([g, f]), source[new])
+            add(new, f.attrs["cik"], pd.concat([g, f]), "joined")
             until[before] = (new, g.index[-1])
+            moved[new] = g.index[-1]
         for s in bad | {t for t in renamed.values()}:
             del shares[s]
         wrong += len(bad)
@@ -519,50 +525,100 @@ def import_archives(verbose: bool = True) -> pd.DataFrame:
     log(f"Umbenennungen erkannt (doppelt geführt): {len(drop)}")
     until |= {s: (new, shares[s].index[-1]) for s, new in drop.items()}
     until |= {s: (s, shares[s].index[-1]) for s in chosen if s.endswith(".OLD")}
-    _write_tickers({s: v for s, v in until.items() if v[0] in chosen}, {s: shares[s].attrs["cik"] for s in chosen},
-                   used, set(names) | set(old))
+    began |= {s: shares[s].index[0] for s in shares}
+    rest = {}                                                # nobody's old tickers: did they become one of the companies?
+    for s in (set(where) | set(old)) - set(shares) - living - etf - set(until):
+        a, b = where.get(s, (0, 0))
+        c = pd.Series(val[a:b, 3], index=pd.DatetimeIndex(date[a:b])) if s in where else old[s]["close"]
+        rest[s] = c[(c > 0) & ~c.index.duplicated()]
+    rest = {s: c for s, c in rest.items() if len(c) >= 130}
+    for s, new in _renamed({s: shares[s]["close"] for s in chosen} | rest, set(rest)).items():
+        if new in chosen:
+            until[s], began[s] = (new, rest[s].index[-1]), rest[s].index[0]
+    _write_tickers({s: (new, began[s], day) for s, (new, day) in until.items() if new in chosen},
+                   {s: shares[s] for s in chosen}, moved, used, set(names) | set(old))
+    written = []
 
     def write(s: str) -> None:
-        f = shares[s]
         if source[s] == "index":
             return
+        f = clean(shares[s])
         if s in living and db.price_path(s).exists():       # keep the bot's own file if it shows the same
             own = db.read_prices(s)
             if abs(own.index.min() - f.index.min()) <= pd.Timedelta(days=10) and own.index.max() >= f.index.max() - pd.Timedelta(days=5) \
                     and _same_share(f, own["close"]):
                 return
         db.write_prices(s, f)
+        written.append(s)
 
     with ThreadPoolExecutor(12) as pool:
         list(pool.map(write, chosen))
+    log(f"Kursdateien neu geschrieben: {len(written):,}")
     reg = pd.DataFrame({"symbol": sorted(chosen)})
     reg["source"] = reg["symbol"].map(source)
     reg["cik"] = [shares[s].attrs["cik"] for s in reg["symbol"]]
     reg = _sectors(reg)
     reg.to_csv(REGISTRY, index=False)
     log(f"Register: {len(reg):,} Firmen, ohne Sektor: {int(reg['sector'].isna().sum())}")
+    reg.attrs["written"] = sorted(written)
     return reg
 
 
-def _write_tickers(until: dict[str, tuple[str, pd.Timestamp]], cik: dict[str, str], used: pd.DataFrame, taken: set[str]) -> None:
-    """Table of old tickers: which share did a ticker mean until when? Old headlines and index lists need it."""
-    last = used.groupby(["tk", "cik"]).agg(n=("n", "sum"), last=("last", "max"))
-    rows = []
-    for s, (new, day) in until.items():
+def _write_tickers(until: dict[str, tuple[str, pd.Timestamp, pd.Timestamp]], shares: dict[str, pd.DataFrame],
+                   moved: dict[str, pd.Timestamp], used: pd.DataFrame, taken: set[str]) -> None:
+    """Write whom a ticker meant until when. Old headlines and index lists need it.
+
+    `until`: old series -> (share it became, first day, last day); `moved`: living share -> last day under its
+    old ticker. A ticker that is missing in the table has always meant the share of the same name.
+    """
+    cik = {s: f.attrs["cik"] for s, f in shares.items()}
+    docs = used.groupby(["tk", "cik"]).agg(n=("n", "sum"), first=("first", "min"), last=("last", "max"))
+    numbers = {s: {c} | {c for c, _, end in sec_events.numbers(s, sec_events.GONE, sec_events.BEFORE) if not end}
+               for s, c in cik.items()}
+    em = pd.read_parquet(sec_events.RAW / "entity_map" / "part-00000.parquet", columns=["cik", "valid_to"]).dropna()
+    new_name = {c: sorted(pd.to_datetime(g)) for c, g in em.groupby("cik")["valid_to"]}
+    rows: dict[tuple[str, str], tuple[pd.Timestamp, pd.Timestamp]] = {}
+    for s, (new, first, last) in until.items():
         t = s.removesuffix(".OLD")
-        key = (t, cik[new])                                  # the company may have used the ticker longer than the archive shows
-        filed = pd.Timestamp(last.at[key, "last"]) if key in last.index else day
-        rows.append((t, new, max(day, filed) if new != s else day))
+        again = any(o != s and o.removesuffix(".OLD") == t and cik[n] == cik[new] for o, (n, *_) in until.items())
+        if not again and cik.get(t) != cik[new]:
+            # The archive may end before the ticker did. Documents tell, but some companies name their files
+            # after the old ticker for years; a ticker usually changes together with the name.
+            filed = [pd.Timestamp(docs.at[(t, c), "last"]) for c in numbers[new] if (t, c) in docs.index]
+            change = [d + pd.Timedelta(days=31) for c in numbers[new] for d in new_name.get(c, []) if d > last]
+            last = max(last, min([max(filed), *change])) if filed else last
+        rows[t, new] = first, last
     share = {c: s for s, c in cik.items() if not s.endswith(".OLD")}
-    known = {t for t, _, _ in rows} | taken
-    for (t, c), r in last[last["n"] >= 5].iterrows():        # no prices under the old ticker, but its documents carry it
+    share |= {c: s for s in list(share.values()) for c in numbers[s] if c not in share}
+    known, total = {t for t, _ in rows} | taken, docs.groupby("tk")["n"].sum()
+    for (t, c), r in docs[docs["n"] >= 5].iterrows():        # no prices under the old ticker, but its documents carry it
         if c in share and t not in known:
-            rows.append((t, share[c], pd.Timestamp(r["last"])))
-    out = pd.DataFrame(rows, columns=["ticker", "symbol", "until"]).sort_values(["ticker", "until"])
-    out.assign(until=pd.to_datetime(out["until"]).dt.date).to_csv(universe.TICKERS, index=False)
+            alone = r["n"] >= 0.9 * total[t]
+            first = pd.Timestamp(r["first"])
+            rows[t, share[c]] = min(first, shares[share[c]].index[0]) if alone else first, pd.Timestamp(r["last"])
+    end = {}
+    for (t, _), (_, last) in rows.items():
+        end[t] = max(last, end.get(t, last))
+    for (t, c), r in docs[docs["n"] >= 3].iterrows():        # a later owner without prices
+        if t in end and c not in share and pd.Timestamp(r["last"]) > end[t]:
+            rows[t, f"{t}-OLD"] = max(end[t], pd.Timestamp(r["first"])), pd.Timestamp(r["last"])
+    for t, day in moved.items():
+        if t in shares and f"{t}.OLD" not in shares:
+            rows[t, f"{t}-OLD"] = pd.Timestamp(START), day   # somebody the register does not know
+    for t, (_, day) in universe.RENAMED.items():             # looked up by hand
+        new = universe.renamed(t)
+        new = new if new in shares else next((s for (o, s) in rows if o == new and s in shares), None)
+        if new and new != t:
+            rows[t, new] = pd.Timestamp(START), pd.Timestamp(day)
+    out = pd.DataFrame([(*k, *v) for k, v in rows.items()], columns=["ticker", "symbol", "since", "until"])
+    ends = out[out["until"] < out["ticker"].map({t: f.index[-1] for t, f in shares.items()})].groupby("ticker")["until"].max()
+    now = pd.DataFrame({"ticker": ends.index, "symbol": ends.index, "since": ends.to_numpy() + pd.Timedelta(days=1), "until": pd.NaT})
+    out = pd.concat([out[out["ticker"] != out["symbol"]], now]).sort_values(["ticker", "until"], na_position="last")
+    out.assign(since=pd.to_datetime(out["since"]).dt.date, until=pd.to_datetime(out["until"]).dt.date) \
+        .to_csv(universe.TICKERS, index=False)
 
 
-def refetch_split(download=prices.download_batch) -> list[str]:
+def refetch_split(only: list[str], download=prices.download_batch) -> list[str]:
     """Take the whole history from Yahoo itself for living companies that ever split their shares.
 
     The archive collected prices and dividends on different days. After a split in
@@ -572,8 +628,8 @@ def refetch_split(download=prices.download_batch) -> list[str]:
     d = pd.read_parquet(BETA / "stock_split_events.parquet", columns=["symbol", "report_date"])
     split = set(d.loc[pd.to_datetime(d["report_date"]) >= START, "symbol"].str.replace(".", "-", regex=False))
     reg = registry()
-    todo = sorted(split & set(reg.index[(reg["source"] == "yahoo") & (reg["cik"] != "")]))
-    todo = sorted(_alive(todo))
+    newest = db.read_prices("SPY").index.max() - pd.Timedelta(days=14)
+    todo = [s for s in sorted(split & set(only)) if reg.at[s, "source"] == "yahoo" and db.read_prices(s).index.max() >= newest]
     done = []
     for s, new in download(todo, start=START).items():
         df = prices.merge_history(db.read_prices(s), new)

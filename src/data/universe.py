@@ -6,6 +6,7 @@ data/meta/sp500.csv. Symbols are stored in yfinance notation
 """
 from __future__ import annotations
 
+from functools import lru_cache
 from io import StringIO
 
 import pandas as pd
@@ -76,7 +77,7 @@ def by_sector() -> dict[str, list[str]]:
 # ---------------------------------------------------------------------------
 
 PIT_FILE = META_DIR / "sp500_hist" / "components.csv"
-TICKERS = META_DIR / "tickers.csv"          # which share a ticker meant until when, written by us_universe
+TICKERS = META_DIR / "tickers.csv"          # whom a ticker meant from when until when, written by us_universe
 
 
 def _yf(t: str) -> str:
@@ -137,23 +138,56 @@ REUSED: dict[str, tuple[str, str]] = {
     "DD": ("DD-OLD", "2017-08-31"),
     "IR": ("TT", "2020-02-28"),
     "AGN": ("AGN-OLD", "2015-03-16"),
+    "LSI": ("LSI-OLD", "2014-05-12"),          # LSI Corp., not Life Storage
+    "EP": ("EP-OLD", "2012-05-25"),            # El Paso, not Empire Petroleum
+    "RNA": ("RNAM", "2026-02-26"),             # Avidity; its spin-off Atrium inherited the ticker
+    "SPCX": ("SPCX-OLD", "2026-06-11"),        # a fund, not SpaceX
 }
 
 
+def renamed(ticker: str) -> str:
+    """Today's symbol of an old index ticker."""
+    seen = set()
+    while ticker in RENAMED and ticker not in seen:
+        seen.add(ticker)
+        ticker = RENAMED[ticker][0]
+    return ticker
+
+
+def ticker_table() -> dict[str, list[tuple[pd.Timestamp, pd.Timestamp, str]]]:
+    """Tickers that did not always mean the same share: ticker -> [(from, until, price series)], first owner first."""
+    return _read_tickers(str(TICKERS), TICKERS.stat().st_mtime_ns) if TICKERS.exists() else {}
+
+
+@lru_cache(maxsize=2)
+def _read_tickers(path: str, _version: int) -> dict[str, list[tuple[pd.Timestamp, pd.Timestamp, str]]]:
+    d = pd.read_csv(path, dtype=str, keep_default_na=False)
+    since, until = (pd.to_datetime(d[c].replace("", far)) for c, far in (("since", "1990-01-01"), ("until", "2200-01-01")))
+    since = since.where(since > "2012-01-10", pd.Timestamp("1990-01-01"))         # the archives start in December 2011
+    out: dict[str, list] = {}
+    for t, s, a, b in zip(d["ticker"], d["symbol"], since - pd.Timedelta(days=10), until):
+        out.setdefault(t, []).append((a, b, s))
+    return out
+
+
 def series_id(ticker: str, date=None, grace_days: int = 0) -> str:
-    """Name of the price series that belongs to `ticker` as used on `date`.
+    """Name of the price series that belongs to `ticker` as used on `date` (without a date: today's symbol).
     `grace_days` tolerates index lists that adopt a new symbol a few days late."""
     t = _yf(str(ticker))
-    when = pd.Timestamp(date) if date is not None else None
-    if when is not None and t in REUSED and when <= pd.Timestamp(REUSED[t][1]):
+    if date is None:
+        return renamed(t)
+    when, grace = pd.Timestamp(date), pd.Timedelta(days=grace_days)
+    if t in REUSED and when <= pd.Timestamp(REUSED[t][1]):
         return REUSED[t][0]
+    table = ticker_table()
+    if t in table:
+        last_known = table[t][-1][2] if when > table[t][-1][1] else f"{t}-OLD"
+        late = next((s for a, b, s in table[t] if a <= when <= b + grace), last_known)
+        return next((s for a, b, s in table[t] if a <= when <= b), late)
     seen = set()
-    while t in RENAMED and t not in seen:
-        new, last_day = RENAMED[t]
-        if when is not None and when > pd.Timestamp(last_day) + pd.Timedelta(days=grace_days):
-            break
+    while t in RENAMED and t not in seen and when <= pd.Timestamp(RENAMED[t][1]) + grace:
         seen.add(t)
-        t = new
+        t = RENAMED[t][0]
     return t
 
 

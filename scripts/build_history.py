@@ -27,8 +27,9 @@ import pandas as pd  # noqa: E402
 import requests  # noqa: E402
 
 import config  # noqa: E402
-from src.data import (fundamentals, insiders, names, news_archive, news_live, price_archive, prices,  # noqa: E402
-                      refresh, sec_events, universe, us_universe)
+from src import machine  # noqa: E402
+from src.data import (fundamentals, insiders, names, news_archive, news_live, prices, refresh,  # noqa: E402
+                      sec_events, universe, us_universe)
 from src.features.text_encoder import encode_missing  # noqa: E402
 
 RAW = config.DATA_DIR / "raw"
@@ -160,8 +161,9 @@ def download() -> None:
 
 def download_headlines() -> None:
     """After the companies are known: only their headlines are kept."""
-    ids = {s.removesuffix(".OLD") for s in us_universe.registry().query("cik != ''").index}
-    wanted = ids | {s.replace("-", ".") for s in ids} | set(universe.RENAMED) | set(universe.REUSED) | set(universe.etf_symbols())
+    ids = {s.removesuffix(".OLD") for s in us_universe.registry().index} | set(universe.ticker_table())
+    ids |= {*universe.RENAMED, *universe.REUSED, *universe.etf_symbols()}
+    wanted = ids | {s.replace("-", ".") for s in ids}
     cols = ["Date", "Article_title", "Stock_symbol", "Publisher"]
     for repo, name in (("sabareesh88/FNSPID_external", "headlines_wide"), ("sabareesh88/FNSPID_nasdaq", "headlines_nasdaq_wide")):
         columns_only(repo, RAW / "fnspid" / f"{name}.parquet", cols, symbol="Stock_symbol", wanted=wanted)
@@ -181,14 +183,12 @@ def build(online: bool) -> None:
         names.update()
     elif not (config.PRICES_DIR / "SPY.parquet").exists():
         sys.exit("Der Kurs des S&P 500 fehlt. Bitte einmal ohne --nur-bauen starten.")
-    say("Kurse früherer S&P-500-Mitglieder")
-    price_archive.import_missing()
     say("Kurse und Register der umsatzstärksten US-Firmen")
     reg = us_universe.import_archives()
-    symbols = reg.loc[reg["cik"].notna(), "symbol"].tolist()
+    symbols = reg["symbol"].tolist()
     if online:
-        say("Kurse aller Firmen mit Aktiensplits neu von Yahoo")
-        say(f"{len(us_universe.refetch_split())} Firmen ersetzt")
+        say("Kurse neuer Firmen mit Aktiensplits direkt von Yahoo")
+        say(f"{len(us_universe.refetch_split(reg.attrs['written']))} Firmen ersetzt")
 
     say("SEC-Meldungen")
     old = sec_events.load() if sec_events.EVENTS.exists() else None
@@ -217,6 +217,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--nur-bauen", action="store_true", help="nichts herunterladen")
     a = ap.parse_args()
+    machine.stay_in_background()
     if not a.nur_bauen:
         download()
     build(online=not a.nur_bauen)

@@ -37,15 +37,12 @@ COLUMNS = ["key", "symbol", "known_at", "date_only", "title", "publisher", "sour
 def _map_symbols(sym: pd.Series, dates: pd.Series, wanted: set[str]) -> pd.Series:
     """Ticker as printed in the source -> price-series id (NaN if unknown)."""
     sym = sym.astype(str).str.upper().str.replace(".", "-", regex=False)
-    out = sym.where(sym.isin(wanted))
-    for old, (_, last_day) in universe.RENAMED.items():
-        hit = (sym == old) & (dates <= pd.Timestamp(last_day))
-        if hit.any():
-            out[hit] = universe.series_id(old)
-        # after the hand-over the old ticker belongs to somebody else
-        out[(sym == old) & (dates > pd.Timestamp(last_day))] = np.nan
-    for old, (owner, last_day) in universe.REUSED.items():
-        out[(sym == old) & (dates <= pd.Timestamp(last_day))] = owner
+    changed = sym.isin({*universe.RENAMED, *universe.REUSED, *universe.ticker_table()})      # not always the same share
+    pairs = pd.DataFrame({"sym": sym[changed], "day": dates[changed]})
+    who = pairs.drop_duplicates()
+    who = who.assign(id=[universe.series_id(s, d) for s, d in zip(who["sym"], who["day"])])
+    out = sym.copy()
+    out[changed] = pairs.merge(who, on=["sym", "day"], how="left")["id"].to_numpy()
     return out.where(out.isin(wanted))
 
 
@@ -64,8 +61,7 @@ def _finish(df: pd.DataFrame, source: str, wanted: set[str]) -> pd.DataFrame:
 
 def load_fnspid(wanted: set[str]) -> pd.DataFrame:
     frames = []
-    for name in ("headlines_sp500.parquet", "headlines_nasdaq_sp500.parquet",
-                 "headlines_wide.parquet", "headlines_nasdaq_wide.parquet"):
+    for name in ("headlines_wide.parquet", "headlines_nasdaq_wide.parquet"):
         path = RAW / "fnspid" / name
         if not path.exists():
             continue

@@ -24,6 +24,7 @@ import pandas as pd
 import requests
 
 import config
+from src.data import sec_events
 
 ZIP = config.DATA_DIR / "raw" / "sec_facts" / "companyfacts.zip"
 TABLE = config.META_DIR / "fundamentals.parquet"
@@ -141,7 +142,8 @@ def _finish(rows: list[tuple], ciks: pd.DataFrame) -> pd.DataFrame:
     d = pd.DataFrame(rows, columns=["cik", "item", "end", "filed", "value"])
     d["end"], d["filed"] = pd.to_datetime(d["end"]), pd.to_datetime(d["filed"])
     d = d[(d["filed"] >= d["end"]) & np.isfinite(d["value"])]
-    d = d.merge(ciks[["symbol", "cik"]], on="cik")
+    d = d.merge(ciks[["symbol", "cik", "valid_from", "valid_to"]], on="cik")
+    d = d[sec_events.in_force(d, d["filed"])]                # never the accounts of a later or earlier owner of the number
     d = d.sort_values(["symbol", "item", "end", "filed"]).drop_duplicates(["symbol", "item", "end"])
     return d[["symbol", "item", "end", "filed", "value"]].reset_index(drop=True)
 

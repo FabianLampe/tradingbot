@@ -19,6 +19,11 @@ from config import NEWS_DIR, PRICES_DIR
 
 # ---------- prices ----------
 
+# Yahoo puts two companies into one series when a ticker changes hands: SPCX was a fund
+# before SpaceX, PARA was Paramount. Prices before this day belong to somebody else.
+SINCE = {"DLPH": "2017-12-05", "MTCH": "2015-11-19", "PARA": "2021-02-12", "RNA": "2026-02-27", "SPCX": "2026-06-12"}
+
+
 def price_path(symbol: str) -> Path:
     return PRICES_DIR / f"{symbol}.parquet"
 
@@ -34,7 +39,8 @@ def read_prices(symbol: str) -> pd.DataFrame:
     path = price_path(symbol)
     if not path.exists():
         raise FileNotFoundError(f"No price data for {symbol} at {path}")
-    return pd.read_parquet(path)
+    df = pd.read_parquet(path)
+    return df[df.index >= SINCE[symbol]] if symbol in SINCE else df
 
 
 def read_all_prices(symbols: list[str] | None = None) -> dict[str, pd.DataFrame]:

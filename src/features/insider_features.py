@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 
 import config
-from src.data import insiders
+from src.data import insiders, sec_events
 from src.features.panel import Market, roll_sum
 
 
@@ -14,7 +14,7 @@ def insider_features(m: Market, table: pd.DataFrame | None = None) -> dict[str, 
     ciks = pd.read_csv(config.META_DIR / "cik.csv", dtype=str, keep_default_na=False)
     d = d[d["role"].isin(["officer", "director"]) & (d["value"] >= insiders.MIN_VALUE)]
     d = d.merge(ciks, on="cik")
-    d = d[d["symbol"].isin(m.ids) & (d["filed"] >= pd.to_datetime(d["valid_from"].replace("", "2000-01-01")))]
+    d = d[d["symbol"].isin(m.ids) & sec_events.in_force(d, d["filed"])]
     d = d.sort_values("filed")
     # the same person buying ten times in a row is still one opinion
     gap = d.groupby(["symbol", "owner", "code"])["filed"].diff().dt.days
