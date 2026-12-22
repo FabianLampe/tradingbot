@@ -1,26 +1,26 @@
-# Three services run from the SAME image:
-#   dashboard  - Streamlit UI on :8501
-#   telegram   - Telegram bot listener
-#   scheduler  - cron-like daemon that runs daily/premarket pipelines
+# Three services from the same image. All share ./data, so they see the same prices and the same account.
 #
-# All share /app/data so they see the same prices, model, and journal.
+#   scheduler  morning, evening and weekly run; this is the bot
+#   dashboard  web page on port 8501, only reads
+#   telegram   answers /heute /depot /konto; start it with: docker compose --profile telegram up -d
+
+x-bot: &bot
+  image: trading-bot:latest
+  restart: unless-stopped
+  env_file: .env
+  volumes:
+    - ./data:/app/data
+    - ./config:/app/config
 
 services:
-  dashboard:
+  scheduler:
+    <<: *bot
     build: .
-    image: trading-bot:latest
-    container_name: tb-dashboard
-    restart: unless-stopped
-    env_file: .env
-    ports:
-      - "8501:8501"
-    volumes:
-      - ./data:/app/data
-      - ./config:/app/config
-    command: ["streamlit", "run", "app/dashboard.py",
-              "--server.address=0.0.0.0",
-              "--server.port=8501",
-              "--server.headless=true"]
+    container_name: tb-scheduler
+    environment:
+      OLLAMA_HOST: http://host.docker.internal:11434      # Ollama runs on the host
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     deploy:
       resources:
         reservations:
@@ -29,33 +29,17 @@ services:
               count: 1
               capabilities: [gpu]
 
-  telegram:
-    image: trading-bot:latest
-    container_name: tb-telegram
-    restart: unless-stopped
-    env_file: .env
-    depends_on:
-      - dashboard
-    volumes:
-      - ./data:/app/data
-      - ./config:/app/config
-    command: ["python", "-m", "app.telegram_bot"]
+  dashboard:
+    <<: *bot
+    container_name: tb-dashboard
+    depends_on: [scheduler]
+    ports:
+      - "127.0.0.1:8501:8501"                             # reachable from the server itself only, see DEPLOY.md
+    command: ["streamlit", "run", "app/dashboard.py", "--server.address=0.0.0.0", "--server.port=8501"]
 
-  scheduler:
-    image: trading-bot:latest
-    container_name: tb-scheduler
-    restart: unless-stopped
-    env_file: .env
-    depends_on:
-      - dashboard
-    volumes:
-      - ./data:/app/data
-      - ./config:/app/config
-    command: ["python", "-m", "scripts.scheduler"]
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
+  telegram:
+    <<: *bot
+    container_name: tb-telegram
+    profiles: [telegram]
+    depends_on: [scheduler]
+    command: ["python", "-m", "app.telegram_bot"]

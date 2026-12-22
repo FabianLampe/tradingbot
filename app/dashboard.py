@@ -1,0 +1,475 @@
+"""Dashboard des Trading-Bots.
+
+    streamlit run app/dashboard.py        danach http://localhost:8501 öffnen
+"""
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+import streamlit as st  # noqa: E402
+
+import config  # noqa: E402
+from app import charts  # noqa: E402
+from src.data import names  # noqa: E402
+from src.explain.reasons import WHAT  # noqa: E402
+from src.features.text_rules import LABELS_DE, PATTERNS  # noqa: E402
+from src.german import euro, number, percent  # noqa: E402
+from src.model.ranking import FAST  # noqa: E402
+from src.portfolio import settings  # noqa: E402
+from src.portfolio.backtest import FIRST_LOOK, MAIN, OUT, UNSEEN_FROM  # noqa: E402
+from src.runtime import paper  # noqa: E402
+from src.runtime.daily import LIVE  # noqa: E402
+from src.runtime.paper import CORE, LEVERED  # noqa: E402
+
+DAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+TICKER = {CORE: "ETF 1×", LEVERED: "ETF 3×"}
+NOTE = {2: "▲▲ klar gut", 1: "▲ eher gut", 0: "● neutral", -1: "▼ eher schlecht", -2: "▼▼ klar schlecht"}
+
+
+# ------------------------------------------------------------------ data ----
+
+@st.cache_data(show_spinner=False)
+def _read(path: str, stamp: float):
+    p = Path(path)
+    return json.loads(p.read_text(encoding="utf-8")) if p.suffix == ".json" else pd.read_parquet(p)
+
+
+def load(path: Path):
+    """Content of a file, or None if the bot has not written it yet."""
+    return _read(str(path), path.stat().st_mtime) if path.exists() else None
+
+
+@st.cache_data(show_spinner=False, ttl=3600)
+def company_names() -> dict[str, str]:
+    return names.table() | {CORE: "S&P-500-ETF", LEVERED: "S&P-500-ETF mit 3-fachem Hebel"}
+
+
+def plain(text: str) -> str:
+    """Text of a language model or a news site: shown as it is, never as formatting."""
+    return re.sub(r"([\\`*_{}\[\]()#+!|<>$~:-])", r"\\\1", str(text))
+
+
+def opinions() -> pd.DataFrame:
+    d = paper.table("opinions")
+    if d.empty:
+        return pd.DataFrame(columns=["score", "text", "day"])
+    return d.sort_values("day").drop_duplicates("symbol", keep="last").set_index("symbol")
+
+
+def day_name(d) -> str:
+    d = pd.Timestamp(d)
+    return f"{DAYS[d.day_of_week]}, {d:%d.%m.%Y}"
+
+
+def tone_label(v: float) -> str:
+    if not np.isfinite(v):
+        return "–"
+    return "▲ gut" if v > 0.3 else "▼ schlecht" if v < -0.3 else "● neutral"
+
+
+def start_equity(a: pd.DataFrame) -> float:
+    return float(a["equity"].iloc[0] / (1 + a["ret"].iloc[0]))
+
+
+def need_plan() -> None:
+    st.info("Noch kein Plan vorhanden. Starte einmal den Morgenlauf: `python scripts/run_premarket.py`")
+    st.stop()
+
+
+def table_view(d: pd.DataFrame, title: str = "Zahlen als Tabelle") -> None:
+    with st.expander(title):
+        st.dataframe(d)
+
+
+# ----------------------------------------------------------------- pages ----
+
+def page_today() -> None:
+    d, ranked = load(LIVE / "today.json"), load(LIVE / "ranking.parquet")
+    if d is None or ranked is None:
+        need_plan()
+    st.title(f"Plan für {day_name(d['trade_day'])}")
+    made = pd.Timestamp(d["decided_at"])
+    st.caption(f"Erstellt am {made:%d.%m.%Y um %H:%M} Uhr aus {number(d['companies'])} Firmen und {number(d['headlines'])} "
+               f"neuen Schlagzeilen, Kurse bis {pd.Timestamp(d['prices_until']):%d.%m.%Y}. "
+               + ("Vorläufig: Der Morgenlauf kurz vor Börsenstart berücksichtigt noch die Nachrichten der Nacht."
+                  if d["provisional"] else ""))
+    for w in d["warnings"]:
+        st.warning(f"Nicht alles war aktuell. {w}", icon="⚠️")
+
+    a, m = paper.table("account"), d["market"]
+    s = paper.load_state(start_capital=settings.load().start_capital)
+    c = st.columns(5)
+    c[0].metric("Übungskonto", euro(s.equity), percent(a["ret"].iloc[-1]) + " am letzten Tag" if len(a) else None)
+    if len(a):
+        own = s.equity / start_equity(a) - 1
+        c[1].metric("Seit Start", percent(own), f"{percent(own - (s.benchmark - 1))} gegenüber S&P 500")
+    else:
+        c[1].metric("Seit Start", "–", help="Das Konto startet mit der nächsten Eröffnung.")
+    c[2].metric("Marktrisiko", f"{m['beta']:.2f}-fach".replace(".", ","),
+                help="1,00-fach = das Konto schwankt mit dem Markt wie der S&P 500.")
+    c[3].metric("Gekaufte Aktien", percent(m["long"], False, 0))
+    c[4].metric("Leerverkaufte Aktien", percent(m["short"], False, 0))
+
+    trend = "über" if m["above_trend"] else "unter"
+    mood = "ruhig" if m["index_vol"] < 0.14 else "normal" if m["index_vol"] < 0.2 else "stark"
+    st.markdown(f"**Marktlage:** Der S&P 500 liegt {trend} seinem 200-Tage-Schnitt und schwankt {mood} "
+                f"({percent(m['index_vol'], False, 0)} im Jahr). Der Bot trägt deshalb das "
+                f"{str(round(m['market'], 2)).replace('.', ',')}-Fache des normalen Marktrisikos.")
+
+    o = paper.open_orders()
+    if o.empty:
+        st.success("Keine Orders offen. Entweder passt alles, oder sie sind schon abgerechnet.", icon="✅")
+        done = paper.table("orders")
+        o = done[done["trade_day"] == done["trade_day"].max()] if len(done) else o
+        if o.empty:
+            return
+        st.subheader(f"Zuletzt ausgeführt am {pd.Timestamp(o['trade_day'].iloc[0]):%d.%m.%Y}")
+    called, ki = company_names(), opinions()
+    ki = ki[pd.to_datetime(ki["day"]) >= pd.Timestamp(d["trade_day"]) - pd.Timedelta(days=4)]      # no stale comments
+    core = o["symbol"].isin(TICKER)
+    o = o.assign(name=[called.get(x, x) for x in o["symbol"]], symbol=[TICKER.get(x, x) for x in o["symbol"]],
+                 euro=o["value"].abs(), shares=o["shares"].round(3), ki=[NOTE.get(ki["score"].get(x), "") for x in o["symbol"]])
+    groups = {"Kaufen": o[~core & (o["value"] > 0) & o["action"].isin(["Kaufen", "Aufstocken", "Drehen auf Kauf"])],
+              "Leerverkaufen (verdient, wenn der Kurs fällt)":
+                  o[~core & (o["value"] < 0) & o["action"].str.contains("Leer")],
+              "Schließen oder verkleinern":
+                  o[~core & o["action"].isin(["Verkaufen", "Zurückkaufen", "Verkleinern", "Leerverkauf verkleinern"])],
+              "Index-Baustein": o[core]}
+    for title, g in groups.items():
+        if g.empty:
+            continue
+        st.subheader(f"{title}: {len(g)}")
+        cols = ["symbol", "name", "action", "euro", "shares", "reason"] + ([] if title.startswith("Index") else ["ki"])
+        st.dataframe(
+            g[cols], hide_index=True, row_height=66, height="content", placeholder="–",
+            column_config={
+                "symbol": st.column_config.TextColumn("Kürzel", width=70), "name": st.column_config.TextColumn("Firma", width=140),
+                "action": st.column_config.TextColumn("Was tun", width=110),
+                "euro": st.column_config.NumberColumn("Betrag", format="euro", width=75),
+                "shares": st.column_config.NumberColumn("Stück ca.", format="localized", width=75),
+                "reason": st.column_config.TextColumn("Warum", width=460),
+                "ki": st.column_config.TextColumn("Sprachmodell", width=120,
+                                                  help="Zweite Meinung zu den Schlagzeilen. Beeinflusst die Orders nicht.")})
+        said = [(s, ki["score"][s], ki["text"][s]) for s in g["symbol"] if s in ki.index]
+        if said:
+            with st.expander("Was das Sprachmodell zu den Nachrichten sagt"):
+                st.markdown("\n".join(f"- **{s}** {NOTE.get(n, '')}: {plain(str(t).split(chr(10))[0])}" for s, n, t in said))
+    st.caption("Übungskonto ohne echtes Geld. Keine Anlageberatung.")
+
+
+def page_account() -> None:
+    st.title("Depot")
+    s, t, a = paper.load_state(), paper.table("trades"), paper.table("account")
+    if not s.positions:
+        st.info("Das Übungskonto hält noch nichts. Die ersten Orders werden nach dem nächsten Börsentag abgerechnet.")
+        return
+    ranked = load(LIVE / "ranking.parquet")
+    info = ranked.set_index("symbol") if ranked is not None else pd.DataFrame()
+    st.caption(f"Stand nach Börsenschluss am {pd.Timestamp(s.day):%d.%m.%Y}")
+    total = {"Käufe": a["pnl_long"].sum(), "Leerverkäufe": a["pnl_short"].sum(), "Index": a["pnl_core"].sum(),
+             "Kosten und Zinsen": -(a["cost"].sum() + a["financing"].sum())}
+    st.subheader("Woher das Ergebnis kommt")
+    charts.show(charts.bars(list(total), list(total.values()), [f"{k}: {euro(v, True)}" for k, v in total.items()],
+                            unit=" €", digits=2), "parts")
+    now = t[t["closed"].isna()].drop_duplicates("symbol", keep="last").set_index("symbol")
+    rows = pd.DataFrame([{
+        "symbol": TICKER.get(x, x), "name": company_names().get(x, x),
+        "side": "Kauf" if v > 0 else "Leer", "value": abs(v), "share": abs(v) / s.equity,
+        "pnl": now["pnl"].get(x, np.nan), "ret": now["pnl"].get(x, np.nan) / now["invested"].get(x, np.nan),
+        "opened": now["opened"].get(x), "rank": info["rank"].get(x) if len(info) else None}
+        for x, v in s.positions.items()]).sort_values("value", ascending=False)
+    rows = rows.assign(opened=pd.to_datetime(rows["opened"]), pnl=rows["pnl"].round(2) + 0.0, ret=rows["ret"].round(4) + 0.0)
+    st.subheader(f"{len(rows)} Positionen")
+    st.dataframe(rows, hide_index=True, height="content", placeholder="–", column_config={
+        "symbol": "Kürzel", "name": "Firma", "side": "Richtung", "value": st.column_config.NumberColumn("Wert", format="euro"),
+        "share": st.column_config.NumberColumn("Anteil", format="percent"),
+        "pnl": st.column_config.NumberColumn("Ergebnis", format="euro"),
+        "ret": st.column_config.NumberColumn("Ergebnis in %", format="percent"),
+        "opened": st.column_config.DateColumn("Seit", format="DD.MM.YYYY"), "rank": st.column_config.NumberColumn("Rang heute")})
+    closed = t[t["closed"].notna()].sort_values("closed", ascending=False)
+    if len(closed):
+        won = (closed["pnl"] > 0).mean()
+        st.subheader(f"Abgeschlossen: {len(closed)}, davon {percent(won, False, 0)} mit Gewinn")
+        closed = closed.assign(symbol=[TICKER.get(x, x) for x in closed["symbol"]], pnl=closed["pnl"].round(2) + 0.0,
+                               side=closed["side"].str.capitalize(),
+                               opened=pd.to_datetime(closed["opened"]), closed=pd.to_datetime(closed["closed"]))
+        st.dataframe(closed[["symbol", "side", "opened", "closed", "invested", "pnl", "reason"]], hide_index=True, row_height=66,
+                     column_config={"symbol": "Kürzel", "side": "Richtung",
+                                    "opened": st.column_config.DateColumn("Von", format="DD.MM.YYYY"),
+                                    "closed": st.column_config.DateColumn("Bis", format="DD.MM.YYYY"),
+                                    "invested": st.column_config.NumberColumn("Einsatz", format="euro"),
+                                    "pnl": st.column_config.NumberColumn("Ergebnis", format="euro"),
+                                    "reason": st.column_config.TextColumn("Grund für den Einstieg", width=460)})
+
+
+def pick_company(ranked: pd.DataFrame, key: str) -> str:
+    label = dict(zip(ranked["symbol"], ranked["symbol"] + " – " + ranked["name"] + " (Rang " + ranked["rank"].astype(str) + ")"))
+    return st.selectbox("Aktie", list(label), format_func=label.get, key=key)
+
+
+def headline_table(n: pd.DataFrame, key: str, height: int | str = "auto") -> None:
+    names = list(PATTERNS)
+    exact = n["known_at"].dt.tz_convert("Europe/Berlin").dt.strftime("%d.%m. %H:%M")
+    show = pd.DataFrame({
+        "Zeit": exact.where(~n["date_only"].astype(bool), n["known_at"].dt.strftime("%d.%m.")), "Kürzel": n["symbol"],
+        "Ton": [tone_label(v) for v in n["tone"]], "Schlagzeile": n["title"],
+        "Ereignis": [", ".join(LABELS_DE[p] for k, p in enumerate(names) if int(b) >> k & 1) for b in n["flags"]],
+        "Quelle": n["publisher"]})
+    st.dataframe(show, hide_index=True, height=height, key=key,
+                 column_config={"Schlagzeile": st.column_config.TextColumn(width="large")})
+
+
+def page_company() -> None:
+    ranked, links, news = (load(LIVE / f) for f in ("ranking.parquet", "links.parquet", "news.parquet"))
+    if ranked is None:
+        need_plan()
+    st.title("Aktien und Gründe")
+    sym = pick_company(ranked, "company")
+    c = ranked.set_index("symbol").loc[sym]
+    plan = "gekauft" if c["weight"] > 0 else "leerverkauft" if c["weight"] < 0 else "nicht im Depot"
+    k = st.columns(5)
+    k[0].metric("Rang", f"{c['rank']} von {number(len(ranked))}", plan, delta_color="off", delta_arrow="off")
+    k[1].metric("Kurs", number(c["f:price"], 2) + " $", percent(c["f:day_1"]))
+    k[2].metric("1 Monat", percent(c["f:day_21"]))
+    k[3].metric("1 Jahr", percent(c["f:year"], digits=0) if np.isfinite(c["f:year"]) else "–")
+    k[4].metric("Abstand zum Hoch", percent(c["f:off_high"], digits=0))
+    st.caption(f"{c['sector']} · {c['industry']}")
+
+    left, right = st.columns([3, 2], gap="large")
+    with left:
+        st.subheader("Was dafür und dagegen spricht")
+        pts = c[[x for x in ranked.columns if x.startswith("g:")]].astype(float).rename(lambda x: x[2:]).sort_values(ascending=False)
+        charts.show(charts.bars(list(pts.index), list(pts), [f"{g}: {WHAT[g]}" for g in pts.index], digits=2), "why")
+        st.caption("Blau spricht für einen Kauf, Rot für einen Leerverkauf. Die Summe ergibt den Rang.")
+        st.markdown(f"**Dafür:** {c['pro']}\n\n**Dagegen:** {c['contra']}")
+    with right:
+        st.subheader("Verbundene Firmen")
+        l = links[links["symbol"] == sym]
+        called = company_names()
+        st.dataframe(pd.DataFrame({"Kürzel": l["neighbour"], "Firma": [called.get(x, x) for x in l["neighbour"]],
+                                   "Stärke": l["weight"], "1 Monat": l["day_21"]}), hide_index=True,
+                     column_config={"Stärke": st.column_config.ProgressColumn(format="percent", min_value=0,
+                                                                              max_value=float(links["weight"].quantile(0.99))),
+                                    "1 Monat": st.column_config.NumberColumn(format="percent")})
+        ki = opinions()
+        if sym in ki.index:
+            why, _, risk = str(ki["text"][sym]).partition("\n")
+            st.subheader("Meinung des Sprachmodells")
+            st.markdown(f"**{NOTE.get(ki['score'][sym], '–')}** (Stand {pd.Timestamp(ki['day'][sym]):%d.%m.})\n\n"
+                        f"{plain(why)}\n\n**Risiko:** {plain(risk) or '–'}")
+            st.caption("Zweite Meinung, beeinflusst die Orders nicht.")
+    own = news[news["symbol"] == sym]
+    st.subheader(f"Schlagzeilen der letzten zwei Wochen: {len(own)}")
+    headline_table(own, "own_news")
+
+    st.subheader("Alle Aktien")
+    sector = st.multiselect("Branche", sorted(ranked["sector"].unique()), placeholder="alle")
+    r = ranked[ranked["sector"].isin(sector)] if sector else ranked
+    st.dataframe(r[["rank", "symbol", "name", "sector", "weight", "f:day_21", "f:year", "pro", "contra"]], hide_index=True,
+                 column_config={"rank": "Rang", "symbol": "Kürzel", "name": "Firma", "sector": "Branche",
+                                "weight": st.column_config.NumberColumn("Anteil im Plan", format="percent"),
+                                "f:day_21": st.column_config.NumberColumn("1 Monat", format="percent"),
+                                "f:year": st.column_config.NumberColumn("1 Jahr", format="percent"),
+                                "pro": st.column_config.TextColumn("Dafür", width="large"),
+                                "contra": st.column_config.TextColumn("Dagegen", width="large")})
+
+
+def page_news() -> None:
+    ranked, news = load(LIVE / "ranking.parquet"), load(LIVE / "news.parquet")
+    if ranked is None or news is None:
+        need_plan()
+    st.title("Nachrichten")
+    st.caption("Jede Schlagzeile bekommt vom Sprachmodell FinBERT einen Ton. Dazu erkennt der Bot Ereignisse wie Hochstufungen "
+               "oder Gewinnwarnungen und lernt aus vier Millionen alten Schlagzeilen, welche Themen Kurse danach bewegt haben.")
+    f = st.columns([1, 1, 2])
+    span = f[0].selectbox("Zeitraum", ["letzte 24 Stunden", "letzte 3 Tage", "letzte 2 Wochen"], index=1)
+    which = f[1].selectbox("Aktien", ["alle", "nur im Depot oder Plan", "nur S&P 500"])
+    word = f[2].text_input("Suche in Schlagzeilen", placeholder="z. B. Übernahme, upgrade, NVDA")
+    hours = {"letzte 24 Stunden": 24, "letzte 3 Tage": 72, "letzte 2 Wochen": 24 * 20}[span]
+    n = news[news["known_at"] >= news["known_at"].max() - pd.Timedelta(hours=hours)]
+    if which != "alle":
+        keep = ranked[ranked["weight"] != 0] if which.startswith("nur im") else ranked[ranked["sp500"]]
+        n = n[n["symbol"].isin(keep["symbol"])]
+    if word:
+        n = n[n["title"].str.contains(word, case=False, regex=False) | (n["symbol"] == word.upper())]
+    if n.empty:
+        st.info("Keine Schlagzeilen für diese Auswahl.")
+        return
+    g = n.groupby("symbol")["tone"].agg(["mean", "size"])
+    g = g[g["size"] >= 4]
+    if len(g):
+        g["score"] = g["mean"] * np.sqrt(g["size"].clip(upper=25))
+        g = g.sort_values("score", ascending=False)
+        k = min(8, len(g) // 2)
+        top = (pd.concat([g.head(k), g.tail(k)]) if k else g).sort_values("mean", ascending=False)
+        called = company_names()
+        st.subheader("Beste und schlechteste Nachrichtenlage")
+        charts.show(charts.bars([f"{s}  {called.get(s, '')[:26]}" for s in top.index], list(top["mean"]),
+                                [f"{s}: {int(r['size'])} Schlagzeilen, mittlerer Ton {r['mean']:+.2f}" for s, r in top.iterrows()],
+                                digits=2), "tone")
+        st.caption("Mittlerer Ton von −1 (schlecht) bis +1 (gut), nur Firmen mit mindestens vier Schlagzeilen.")
+    st.subheader(f"{number(len(n))} Schlagzeilen")
+    headline_table(n.head(2000), "news", 600)
+
+
+def page_links() -> None:
+    ranked, links = load(LIVE / "ranking.parquet"), load(LIVE / "links.parquet")
+    if ranked is None or links is None:
+        need_plan()
+    st.title("Wie sich Aktien gegenseitig beeinflussen")
+    st.caption("Zwei Firmen sind verbunden, wenn ihre Kurse sich ähnlich bewegen, wenn sie oft in denselben Nachrichten "
+               "vorkommen oder wenn sie zur selben Branche gehören. Nachrichten zu einer Firma wirken so auch auf ihre Nachbarn.")
+    mode = st.radio("Ansicht", ["Umfeld einer Aktie", "Alle Positionen im Plan"], horizontal=True)
+    info = ranked.set_index("symbol")
+    if mode.startswith("Umfeld"):
+        sym = pick_company(ranked, "net")
+        near = links[links["symbol"] == sym]["neighbour"].tolist()
+        second = links[links["symbol"].isin(near) & (links["weight"] > 0.04)].groupby("symbol").head(3)["neighbour"].tolist()
+        keep, focus = set([sym, *near, *second]), {sym}
+    else:
+        focus = set(ranked.loc[ranked["weight"] != 0, "symbol"])
+        keep = focus
+    e = links[links["symbol"].isin(keep) & links["neighbour"].isin(keep)].rename(columns={"symbol": "a", "neighbour": "b"})
+    e = e.assign(pair=[tuple(sorted(p)) for p in zip(e["a"], e["b"])]).groupby("pair", as_index=False).agg(
+        a=("a", "first"), b=("b", "first"), weight=("weight", "max"))
+    keep &= set(info.index)
+    e = e[e["a"].isin(keep) & e["b"].isin(keep)]
+    nodes = info.loc[sorted(keep), ["name", "f:day_21", "rank", "weight"]].rename(columns={"f:day_21": "move"})
+    nodes["move"] = nodes["move"].fillna(0.0)
+    nodes["note"] = [f"<b>{s}</b> {r['name']}<br>Kurs in 1 Monat {percent(r['move'])}<br>Rang {r['rank']}"
+                     + ("<br>wird gekauft" if r["weight"] > 0 else "<br>wird leerverkauft" if r["weight"] < 0 else "")
+                     for s, r in nodes.iterrows()]
+    if e.empty:
+        st.info("Zwischen diesen Aktien gibt es keine starken Verbindungen.")
+    else:
+        charts.show(charts.network(nodes, e, focus if len(focus) == 1 else set()), "graph")
+        st.caption("Dickere Linie = stärkere Verbindung. Blau = im letzten Monat gestiegen, Rot = gefallen.")
+    table_view(e.sort_values("weight", ascending=False)[["a", "b", "weight"]].rename(
+        columns={"a": "Aktie", "b": "verbunden mit", "weight": "Stärke"}).reset_index(drop=True), "Verbindungen als Tabelle")
+
+
+def page_result() -> None:
+    st.title("Ergebnis")
+    a = paper.table("account")
+    st.subheader("Übungskonto mit echten Kursen")
+    st.caption("Der einzige Test, bei dem Schummeln unmöglich ist: Jede Order steht vor der Eröffnung fest.")
+    if len(a) >= 2:
+        first = start_equity(a)
+        before = pd.Timestamp(a["day"].iloc[0]) - pd.Timedelta(days=1)
+        d = pd.DataFrame({"Bot": [first, *a["equity"]], "S&P 500": [first, *(a["benchmark"] * first)]},
+                         index=[before, *pd.to_datetime(a["day"])])
+        charts.show(charts.lines(d, {"S&P 500": ("grey", 2), "Bot": ("blue", 2)}, 320), "paper")
+        table_view(d.round(2))
+    else:
+        st.info("Eine Kurve gibt es ab dem zweiten abgerechneten Börsentag.")
+
+    s, r = load(OUT / "summary.json"), load(OUT / "returns.parquet")
+    if s is None or r is None:
+        st.info("Noch keine Rückrechnung vorhanden: `python scripts/run_backtest.py`")
+        return
+    st.subheader("Rückrechnung: Was aus 1.000 € geworden wäre")
+    unseen = next((k for k in s["variants"] if k.startswith("Unberührt")), None)
+    if unseen:
+        b, m = s["variants"][unseen][MAIN], s["variants"][unseen]["S&P 500"]
+        dev = s["variants"]["Entwicklung 2015-2025"]
+        st.markdown(
+            f"**Ehrlich gelesen:** Bis Dezember 2025 machte der Bot {percent(dev[MAIN]['cagr'])} im Jahr, der S&P 500 "
+            f"{percent(dev['S&P 500']['cagr'])}. In diesen Jahren wurde der Bot aber entwickelt, sein Ergebnis ist also geschönt. "
+            f"Im Jahr danach, das er nie gesehen hatte, machte er **{percent(b['cagr'])}** und der S&P 500 **{percent(m['cagr'])}**.")
+        st.caption(f"Beim einmaligen Schlusstest am 22.12.2026 waren es {percent(FIRST_LOOK[MAIN])}. Danach wurden vier Fehler in den "
+                   "Daten berichtigt, die Regeln blieben gleich. Ein einzelnes Jahr besteht vor allem aus Zufall.")
+    growth = 1000 * (1 + r[[MAIN, "S&P 500"]].fillna(0)).cumprod()
+    charts.show(charts.lines(growth, {"S&P 500": ("grey", 2), MAIN: ("blue", 2)}, 420, log=True,
+                             split=(UNSEEN_FROM, "ab hier unberührt") if unseen else None), "growth")
+    st.caption("Alle Kosten eingerechnet (Spanne, Zinsen, ETF-Gebühren), aber keine Steuern und keine Währungsschwankung. "
+               "Gleicher Abstand auf der Achse bedeutet gleiche prozentuale Veränderung.")
+    st.subheader("Verlust seit dem letzten Höchststand")
+    charts.show(charts.lines(growth / growth.cummax() - 1, {"S&P 500": ("grey", 1.5), MAIN: ("blue", 2)}, 260, percent=True), "dd")
+    st.subheader("Einzelne Jahre")
+    y = (1 + r[[MAIN, "S&P 500"]].fillna(0)).groupby(r.index.year).prod() - 1
+    y["Unterschied"] = y[MAIN] - y["S&P 500"]
+    pct = {c: st.column_config.NumberColumn(format="percent") for c in y.columns}
+    st.dataframe(y.rename_axis("Jahr"), column_config=pct, height="content")
+    st.subheader("Was die einzelnen Bausteine bringen")
+    period = st.radio("Zeitraum", list(s["variants"]), horizontal=True, index=0)
+    v = pd.DataFrame(s["variants"][period]).T[["cagr", "vol", "sharpe", "maxdd"]]
+    st.dataframe(v.rename_axis("Variante").round({"cagr": 4, "vol": 4, "sharpe": 2, "maxdd": 4}), height="content", column_config={
+        "cagr": st.column_config.NumberColumn("pro Jahr", format="percent"),
+        "vol": st.column_config.NumberColumn("Schwankung", format="percent"),
+        "sharpe": st.column_config.NumberColumn("Rendite je Risiko", format="localized"),
+        "maxdd": st.column_config.NumberColumn("größter Verlust", format="percent")})
+
+
+def page_learned() -> None:
+    st.title("Was die KI gelernt hat")
+    s, trust = load(OUT / "summary.json"), load(LIVE / "trust.parquet")
+    trust = load(OUT / "trust.parquet") if trust is None else trust
+    if s is None or trust is None:
+        need_plan()
+    st.markdown("Der Bot startet mit elf Gruppen von Signalen, die die Finanzforschung schon lange kennt. Jedes Quartal prüft er, "
+                "wie gut jedes Signal bisher wirklich war. Was funktioniert, zählt bis zu doppelt. Was versagt, wird abgeschaltet.")
+    g = trust[trust["signal"] == ""]
+    now = g[g["date"] == g["date"].max()].set_index("group")["trust"]
+    st.subheader("Wie gut jede Gruppe vorhersagt")
+    period = st.radio("Zeitraum", list(s["signals"]), horizontal=True, index=len(s["signals"]) - 1)
+    q = pd.DataFrame(s["signals"][period]).T
+    q = q[~q.index.str.startswith("Gesamt")].sort_values("ic", ascending=False)
+    charts.show(charts.bars(list(q.index), list(q["ic"] * 100), [
+        f"{n}: {WHAT[n]}<br>Sicherheit t = {t:.1f}" for n, t in q["t"].items()], digits=2), "ic")
+    st.caption("Korrelation zwischen Vorhersage und späterer Rendite in Prozent: 100 wäre Hellsehen, 0 wäre Würfeln. An der Börse "
+               "sind 1 bis 2 schon viel. Beim Überfahren steht die Sicherheit t, ab t = 2 ist Zufall unwahrscheinlich.")
+    st.subheader("Wie viel Vertrauen jede Gruppe bekommt")
+    h = g.pivot_table(index="group", columns="date", values="trust")
+    h = h.loc[now.sort_values(ascending=False).index]
+    charts.show(charts.heat(h, 2.0, 430, "%{y}, ab %{x|%m/%Y}: %{z:.2f}-fach<extra></extra>"), "trust")
+    st.caption("0 = abgeschaltet, 1 = wie am Anfang, 2 = doppelt. Eine Spalte ist ein Quartal.")
+    d = pd.DataFrame({"Bedeutung": [WHAT[x] for x in h.index], "Wirkt": ["1 bis 2 Wochen" if x in FAST else "Monate" for x in h.index],
+                      "Vertrauen heute": now.loc[h.index].round(2)}, index=h.index)
+    st.dataframe(d.rename_axis("Gruppe"), height="content", column_config={
+        "Bedeutung": st.column_config.TextColumn(width="large"),
+        "Vertrauen heute": st.column_config.NumberColumn(format="localized")})
+    ki = paper.table("opinions")
+    if ki["day"].nunique() >= 25:
+        st.subheader("Hätte das Sprachmodell recht gehabt?")
+        st.dataframe(shadow(ki).rename_axis("Note"), column_config={
+            "Aktien": "Aktien", "danach": st.column_config.NumberColumn("Kurs 20 Tage danach, gegenüber allen", format="percent")})
+
+
+def shadow(ki: pd.DataFrame) -> pd.DataFrame:
+    """What happened after the language model's marks (it never influenced an order)."""
+    from src.data import calendar
+    from src.runtime.daily import _history
+    rows = []
+    for r in ki.itertuples():
+        h = _history(r.symbol)
+        if h is None:
+            continue
+        k = h.index.searchsorted(pd.Timestamp(r.day))
+        if k + 20 < len(h):
+            rows.append((r.day, r.score, h["ac"].iloc[k + 20] / h["ao"].iloc[k] - 1))
+    d = pd.DataFrame(rows, columns=["day", "Note", "ret"])
+    d["ret"] -= d.groupby("day")["ret"].transform("mean")
+    return d.groupby("Note")["ret"].agg(Aktien="size", danach="mean")
+
+
+# ------------------------------------------------------------------- app ----
+
+st.set_page_config(page_title="Trading-Bot", page_icon="📈", layout="wide")
+page = st.navigation([
+    st.Page(page_today, title="Heute", icon=":material/today:", default=True),
+    st.Page(page_account, title="Depot", icon=":material/account_balance_wallet:", url_path="depot"),
+    st.Page(page_company, title="Aktien und Gründe", icon=":material/query_stats:", url_path="aktien"),
+    st.Page(page_news, title="Nachrichten", icon=":material/newspaper:", url_path="nachrichten"),
+    st.Page(page_links, title="Einflussnetz", icon=":material/hub:", url_path="netz"),
+    st.Page(page_result, title="Ergebnis", icon=":material/monitoring:", url_path="ergebnis"),
+    st.Page(page_learned, title="Was die KI gelernt hat", icon=":material/school:", url_path="gelernt")])
+page.run()

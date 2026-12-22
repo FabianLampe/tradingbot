@@ -1,0 +1,22 @@
+[server]
+headless = true
+address = "localhost"      # nur auf diesem Rechner erreichbar
+
+[client]
+toolbarMode = "viewer"
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+primaryColor = "#257de0"
+
+[theme.light]
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f9f9f9"
+textColor = "#191919"
+
+[theme.dark]
+backgroundColor = "#191919"
+secondaryBackgroundColor = "#242424"
+textColor = "#efefef"
