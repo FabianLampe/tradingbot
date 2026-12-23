@@ -8,7 +8,9 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from src.german import percent
 from src.model.ranking import CLIP, FAST_REACH, SLOW_RATE, Ranking, speed
+from src.portfolio import hold
 from src.portfolio.builder import HORIZON, SMALLEST_BET
 
 WHAT = {
@@ -118,6 +120,17 @@ def bet_ended(stake: float) -> str:
     """Why a bet ends although the share still ranks well. `stake` = part of the account it would deserve today."""
     return "erwarteter Gewinn ist für das Risiko zu klein geworden" if stake < SMALLEST_BET else \
         "Geld wird für noch besser bewertete Aktien gebraucht"
+
+
+def bad_news(code: int, v: pd.Series, headline: str = "") -> str:
+    """The bad news behind the sale of a share held for the long run (codes in src/portfolio/hold.py). `v`: see facts()."""
+    text = [t for c, t in ((hold.DOWNGRADE, "Analysten stufen die Aktie ab"), (hold.OUTLOOK, "Prognose gesenkt"),
+                           (hold.SLUMP, f"Kurs nach den Quartalszahlen {_pct(v['reaction'], 1)} gegenüber der Branche")) if code & c]
+    if code & hold.GLOOM:
+        n = _count(v["down"], "Senkung", "Senkungen") if v["down"] > v["up"] and not code & hold.DOWNGRADE else ""
+        text.append(f"Nachrichten insgesamt unter den schlechtesten {percent(hold.GLOOMY, False, 0)} aller Firmen"
+                    + (f" ({n} durch Analysten in zwei Wochen)" if n else ""))
+    return f"Schlechte Nachricht: {', '.join(text)}" + (f": „{headline}“" if headline else "")
 
 
 def explain(points: pd.Series, v: pd.Series, friends: list[str], long: bool, n: int = 3) -> str:

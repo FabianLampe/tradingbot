@@ -1,0 +1,30 @@
+# Einstellungen der vierten Strategie „Langfristig“: Aktien, die lange liegen bleiben.
+# Der Bot verkauft sie, wenn die Nachrichten schlecht werden oder die Aktie insgesamt nicht mehr überzeugt.
+# Festgelegt am 22.12.2026 an den Jahren 2015 bis 2025, BEVOR ihr letztes Jahr
+# (19.12.2025 bis 18.12.2026) zum ersten Mal gerechnet wurde. Danach wurde noch ein Fehler behoben,
+# ohne an den Zahlen hier etwas zu ändern: Schlagzeilen über eine andere Firma zählen nicht mehr.
+# Sie hat ein eigenes Übungskonto. Die anderen Strategien bleiben davon unberührt.
+
+# Aktien: voll bezahlt, kein Hebel, keine Leerverkäufe
+long_term: 0.70            # dieser Anteil des Kontos liegt in Aktien
+shares_per_side: 15        # so viele verschiedene
+max_winner: 3.0            # ein Gewinner darf auf das 3-Fache eines gleichen Anteils wachsen (14 % des Kontos)
+max_short: 0.0
+
+# Wann verkauft wird. 0.5 = beste Hälfte der Rangliste, 0.2 = bestes Fünftel
+keep_until: 0.50           # normal: solange die Aktie zu diesem besten Teil gehört
+after_bad_news: 0.20       # an einem Tag mit schlechten Nachrichten muss sie so gut sein. 1.0 = Nachrichten sind egal
+# Schlechte Nachrichten sind: Analysten stufen die Aktie ab, die Firma senkt ihre Prognose, der Kurs fällt nach den
+# Quartalszahlen um mehr als 10 %, oder die Nachrichten gehören insgesamt zu den schlechtesten 2 % aller Firmen.
+# Es zählen nur Schlagzeilen über die Firma selbst, nicht über einen Konkurrenten.
+pause_days: 120            # Börsentage, bis eine verkaufte Aktie wieder gekauft werden darf (halbes Jahr)
+
+# Der Rest des Kontos: Index mit Hebel, dieselbe Regel wie beim normalen Bot.
+# Fällt der Markt unter seinen Durchschnitt, wird nur dieser Teil verkauft, die Aktien bleiben liegen.
+risk_level: 2.0
+etf_lever: 3
+
+trade_weekday: null
+cfd_interest: 0.03
+cost_factor: 1.0
+start_capital: 1000

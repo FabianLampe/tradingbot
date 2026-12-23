@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 from src.features.panel import Market, daily_returns
-from src.portfolio import gold
+from src.portfolio import gold, hold as longterm
 from src.portfolio.builder import Costs, Plan, Rules, plan
 
 COLUMNS = ["date", "ret", "gross", "net", "traded", "cost", "financing", "long", "short", "core",
@@ -91,7 +91,8 @@ class Planner:
     the live bot both ask this class, so that they cannot drift apart."""
 
     def __init__(self, m: Market, score: np.ndarray, ok: np.ndarray, ivol: np.ndarray,
-                 rules: Rules = Rules(), weekday: int | None = None, gold_prices: pd.DataFrame | None = None):
+                 rules: Rules = Rules(), weekday: int | None = None, gold_prices: pd.DataFrame | None = None,
+                 news: np.ndarray | None = None):
         self.m, self.score, self.ok, self.ivol, self.rules = m, score, ok, ivol, rules
         self.want_gold = None if gold_prices is None else gold.wanted(gold_prices["ac"], rules).to_numpy()
         self.vol = market_volatility(m.bench) * np.sqrt(252)
@@ -99,10 +100,15 @@ class Planner:
         self.trade = trade_days(m.days, weekday)
         self.past = daily_returns(m)
         self.past_index = np.nan_to_num(m.bench["ac"].pct_change(fill_method=None).to_numpy(np.float64))
+        self.news = news                                     # see hold.bad_news, only for shares held for the long run
+        self.sold = np.full(m.shape[1], -10 ** 6)            # row of the day each share was last sold
 
     def __call__(self, t: int, hold: np.ndarray, index_hold: tuple[float, float]) -> Plan:
-        return plan(self.score[t], self.ok[t], hold, index_hold, self.past[t - 252:t], self.past_index[t - 252:t],
-                    self.ivol[t], self.m.sector, self.m.adv[t], float(self.vol[t]), bool(self.trend[t]), self.rules)
+        known = (self.score[t], self.ok[t], hold, index_hold, self.past[t - 252:t], self.past_index[t - 252:t],
+                 self.ivol[t], self.m.sector, self.m.adv[t], float(self.vol[t]), bool(self.trend[t]), self.rules)
+        if getattr(self.rules, "own", 0.0):
+            return longterm.plan(*known, self.news[t], t - self.sold < self.rules.pause)
+        return plan(*known)
 
     def in_gold(self, t: int, now: float) -> float:
         """New part of the account in gold; `now` = the part it has at yesterday's close."""
@@ -111,12 +117,14 @@ class Planner:
 
 def simulate(m: Market, score: np.ndarray, ok: np.ndarray, ivol: np.ndarray, start: int,
              stop: int, costs: Costs = Costs(), rules: Rules = Rules(), weekday: int | None = None,
-             rf: np.ndarray | None = None, on_plan=None, gold_prices: pd.DataFrame | None = None) -> Result:
+             rf: np.ndarray | None = None, on_plan=None, gold_prices: pd.DataFrame | None = None,
+             news: np.ndarray | None = None) -> Result:
     """`score` per decision day and company: high = expected to beat its peers.
-    `gold_prices` (see gold.prices) only for strategies that hold gold."""
+    `gold_prices` (see gold.prices) only for strategies that hold gold, `news` (see hold.bad_news) only for
+    those that hold shares for the long run."""
     T, N = m.shape
     rf = money_market(m.days) if rf is None else rf
-    planner = Planner(m, score, ok, ivol, rules, weekday, gold_prices)
+    planner = Planner(m, score, ok, ivol, rules, weekday, gold_prices, news)
     last_close = pd.DataFrame(m.ac).ffill().to_numpy(np.float64)
     price = np.where(np.isfinite(m.ao), m.ao, last_close).astype(np.float64)      # open, else last price
     b_open, b_close = m.bench["ao"].to_numpy(np.float64), m.bench["ac"].to_numpy(np.float64)
@@ -150,6 +158,7 @@ def simulate(m: Market, score: np.ndarray, ok: np.ndarray, ivol: np.ndarray, sta
                 new = np.where(can, p.weights * eq * gap, hold)
                 n1, n2 = p.index[0] * eq * g_ix, p.index[1] * eq * g_ix
                 delta = np.abs(new - hold)
+                planner.sold[(hold != 0) & (new == 0)] = t
                 dx = abs(n1 - x1) + abs(n2 - x2) / rules.lever
                 traded = float(delta.sum() + dx)
                 cost = float((delta * costs.one_way(m.adv[t])).sum() + dx * costs.index_bps * 1e-4 * costs.spread_mult)
