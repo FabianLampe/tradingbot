@@ -1,6 +1,6 @@
 # Ergebnisse
 
-Stand: 22. Dezember 2026. Alle Zahlen enthalten Handelskosten und Zinsen, aber keine Wechselkurse. Steuern stehen nur im Abschnitt „Nach Steuern“.
+Stand: 23. Dezember 2026. Alle Zahlen enthalten Handelskosten und Zinsen, aber keine Wechselkurse. Steuern stehen nur im Abschnitt „Nach Steuern“.
 
 ## Das Wichtigste
 
@@ -10,11 +10,12 @@ Stand: 22. Dezember 2026. Alle Zahlen enthalten Handelskosten und Zinsen, aber k
 - Was er wahrscheinlich kann: ähnlich viel verdienen wie der Index, mit etwas kleineren Einbrüchen in Krisen. Von 2015 bis 2025 verlor er im schlimmsten Fall 25 %, der Index 32 %.
 - **Der größte Teil des Gewinns stammt aus dem Index mit Hebel**, nicht aus der Auswahl einzelner Aktien.
 - **Große Einsätze machten es von 2015 bis 2025 nicht besser, nur riskanter.** Die zweite Strategie „Volles Risiko“ darf alles in eine einzige Aktie stecken: 14,6 % pro Jahr, im schlimmsten Fall −36 %. Ihr gutes letztes Jahr (+21,1 %) hing an drei Aktien.
-- **Die dritte Strategie „Bot mit Gold“ hat in der Rückrechnung am meisten verdient**: 18,5 % pro Jahr, im schlimmsten Fall −31 %. Dafür nimmt sie mehr Kredit auf. Der Vorteil durch das Gold stammt fast nur aus dem Jahr 2025.
+- **Die dritte Strategie „Bot mit Gold“ hat in der Rückrechnung mehr verdient als der Bot**: 18,5 % pro Jahr, im schlimmsten Fall −31 %. Dafür nimmt sie mehr Kredit auf. Der Vorteil durch das Gold stammt fast nur aus dem Jahr 2025.
 - **Die vierte Strategie „Langfristig“ hält 15 Aktien über Monate und verkauft sie bei schlechten Nachrichten**: 15,4 % pro Jahr, im schlimmsten Fall −34 %. Der Verkauf bei schlechten Nachrichten hat in der Rückrechnung nicht geholfen, ohne ihn wäre es eher etwas mehr gewesen.
+- **Die fünfte Strategie „Nasdaq-Bot“ hat in der Rückrechnung mit Abstand am meisten verdient, im letzten Jahr aber weniger als der Index**: 29,0 % pro Jahr von 2015 bis 2025, danach +6,8 % gegen +9,3 %. Sie setzt auf den Nasdaq-100 und etwas Bitcoin. Beide wurden ausgesucht, als schon bekannt war, wie gut sie gelaufen waren. Im schlimmsten Fall verlor sie 41 %.
 - **Am meisten Geld kosten die Zinsen für den Hebel und die Leerverkäufe.** Die großen Einbrüche kommen aber vom Index mit Hebel, und die Leerverkäufe machen sie kleiner (siehe „Wo Geld verloren geht“).
 - **Das Sprachmodell Sonnet handelte zum Vergleich mit und war nicht besser.** In sieben Wochen verlor es 11,4 %, der Bot 9,9 %, der S&P 500 3,4 %.
-- **Was den Bot verbessern könnte**, steht mit Zahlen im Abschnitt „Vorschläge“. Die ersten beiden laufen als „Bot mit Gold“ in einem eigenen Übungskonto mit, am Bot selbst ist nichts geändert.
+- **Was den Bot verbessern könnte**, steht mit Zahlen im Abschnitt „Vorschläge“. Fünf davon laufen als „Bot mit Gold“ und „Nasdaq-Bot“ in eigenen Übungskonten mit, am Bot selbst ist nichts geändert.
 
 ## Wie getestet wurde
 
@@ -190,6 +191,43 @@ Die Regeln standen fest, bevor das letzte Jahr gerechnet wurde (Ausgabe in `data
 
 Auch dieses Konto startet am 23. Dezember 2026 mit 1.000 €.
 
+## Fünfte Strategie: Nasdaq-Bot
+
+Sie macht alles wie „Bot mit Gold“, mit drei Unterschieden:
+
+- **Nasdaq-100 statt S&P 500.** Der Index-Teil mit Hebel folgt den 100 größten Firmen der Börse Nasdaq ohne Banken. Darunter ist viel Technologie, deshalb schwankt er stärker.
+- **Daten zu Leerverkäufen.** Zweimal im Monat veröffentlicht die Börsenaufsicht FINRA, wie viele Aktien jeder Firma leerverkauft sind. Wetten viele gegen eine Firma, rutscht sie in der Rangliste nach unten. Ist schon mehr als jede fünfte Aktie leerverkauft, macht der Bot dort nicht mehr mit. Für beliebte Leerverkäufe zahlt er eine Leihgebühr.
+- **Etwas Bitcoin.** Solange Bitcoin über seinem 200-Tage-Schnitt liegt, kauft sie es auf Kredit dazu. In der Rückrechnung war das an gut zwei von drei Tagen so, im Mittel für 5 % des Kontos, höchstens für 13 %.
+
+| | pro Jahr | größter Verlust | aus 1.000 € wurden |
+|---|---|---|---|
+| **Entwicklung 2015 bis 2025** | | | |
+| Nasdaq-Bot | 29,0 % | −41,1 % | 16.298 € |
+| dasselbe mit dem S&P 500 | 22,8 % | −32,2 % | 9.502 € |
+| dasselbe ohne Bitcoin | 25,5 % | −40,9 % | 11.998 € |
+| dasselbe ohne Gold | 27,8 % | −40,3 % | 14.682 € |
+| dasselbe ohne Daten zu Leerverkäufen | 28,2 % | −41,7 % | 15.127 € |
+| Bot mit Gold | 18,5 % | −31,2 % | 6.419 € |
+| Nasdaq-100-ETF ohne Hebel | 18,5 % | −36,7 % | 6.397 € |
+| S&P 500 | 13,4 % | −32,0 % | 3.948 € |
+| **Letztes Jahr, einmaliger Test** | | | |
+| Nasdaq-Bot | +6,8 % | −25,0 % | 1.068 € |
+| Nasdaq-100-ETF ohne Hebel | +11,9 % | −18,9 % | 1.118 € |
+| S&P 500 | +9,3 % | −11,2 % | 1.093 € |
+
+Die Regeln standen fest, bevor das letzte Jahr gerechnet wurde (Ausgabe in `data/results_schlusstest_nasdaq_2026-12-23/`). Ganz unberührt war das Jahr nicht: Die Rangliste war dort schon mit dem Bot geprüft worden, neu waren nur die drei Unterschiede.
+
+- **Im letzten Jahr hat sie enttäuscht.** Ein einfacher ETF hätte mehr gebracht, bei kleineren Einbrüchen. Allein die Zinsen und Gebühren kosteten 7,4 % des Kontos, und Bitcoin verlor 1,3 %. Kaum merklich andere Punktzahlen ergeben 3 bis 10 %.
+- **Die 29,0 % sind stark geschönt.** Dass der Nasdaq-100 und Bitcoin von 2015 bis 2025 so gut laufen, konnte 2015 niemand wissen. Der Nasdaq-100 brachte rund 6 Punkte pro Jahr, Bitcoin 3,5, das Gold gut einen und die Daten zu Leerverkäufen knapp einen.
+- **Der Nasdaq-100 kann sehr tief fallen.** Von März 2000 bis Oktober 2002 verlor er 83 % und war erst im November 2015 wieder auf dem alten Stand. Seit 1985 gerechnet hätte allein der Index-Teil dieser Strategie zeitweise 78 % verloren (1987 bis 1990), in den Jahren 2000 bis 2002 waren es 64 %.
+- **Bitcoin half vor allem am Anfang.** Von 2015 bis 2017 waren es 32,5 % pro Jahr mit Bitcoin und 22,8 % ohne, seit 2022 nur noch 26,5 und 25,6 %.
+- **Die Aktienauswahl ist nicht besser als beim Bot.** 49 % der Käufe schlugen den S&P 500, bei zufällig gewählten Aktien wären es 47 % gewesen. Von den Leerverkäufen lagen 53 % richtig, genauso viele wie bei zufälliger Auswahl.
+- **Die Leihgebühr ist geschätzt**: 0,5 % im Jahr für jedes Prozent, das über 5 % leerverkaufte Aktien hinausgeht. Selbst eine doppelt so hohe Gebühr ändert kaum etwas (28,9 %). Die Berichte der FINRA gibt es erst seit Ende 2017, davor fehlen sie in der Rechnung.
+- **Mit zusätzlich 100 € im Monat** wären aus 14.200 € Einzahlungen 99.037 € geworden, mit dem Nasdaq-100-ETF 48.163 € und mit dem S&P 500 35.350 €. Zwischendurch waren einmal 24.174 € wieder weg.
+- **Das Übungskonto startet ohne Gold und ohne Bitcoin**, denn beide liegen im Dezember 2026 unter ihrem 200-Tage-Schnitt.
+
+Auch dieses Konto startet am 23. Dezember 2026 mit 1.000 €.
+
 ## Sonnet zum Vergleich
 
 Das Sprachmodell Claude Sonnet 5.6 bekam jeden Montagmorgen dieselbe Rangliste, dieselben Nachrichten und dieselben Kurse wie der Bot und durfte frei entscheiden. Alle starteten am 2. November 2026 mit 1.000 € und zahlten dieselben Kosten. Weiter zurück wäre der Vergleich unfair, weil Sonnet die Zeit bis Oktober 2026 aus seinem Training kennen kann.
@@ -234,7 +272,9 @@ Was den Bot besser machen könnte, gerechnet nur mit den Jahren 2015 bis 2025. W
 
 **Nichts bringen**: Anleihen und Rohstoffe auf Kredit, weniger Leerverkäufe, Aktien doppelt so lange halten (14,5 %). Dass sowohl 15 als auch 40 Aktien besser aussehen als 25, zeigt, wie viel Zufall in solchen Unterschieden steckt.
 
-Die ersten beiden Vorschläge laufen seit dem 22. Dezember 2026 zusammen als eigenes Übungskonto mit (siehe „Dritte Strategie: Bot mit Gold“). Fertig gebaut kamen 18,5 statt der 19,4 % aus dieser Tabelle heraus, weil dort die Zinsen für das Gold zu niedrig angesetzt waren und etwas Sicherheitsabstand beim Kredit fehlte. Die Regeln der anderen Konten bleiben, wie sie sind, sonst sagt deren Ergebnis nichts mehr aus.
+Die ersten beiden Vorschläge laufen seit dem 22. Dezember 2026 zusammen als eigenes Übungskonto mit (siehe „Dritte Strategie: Bot mit Gold“). Fertig gebaut kamen 18,5 statt der 19,4 % aus dieser Tabelle heraus, weil dort die Zinsen für das Gold zu niedrig angesetzt waren und etwas Sicherheitsabstand beim Kredit fehlte.
+
+Am 23. Dezember kamen drei weitere Vorschläge dazu, für die noch einmal rund 70 Varianten ausprobiert wurden: der Nasdaq-100 statt des S&P 500, Daten zu Leerverkäufen und etwas Bitcoin. Sie laufen zusammen als „Nasdaq-Bot“ mit (siehe „Fünfte Strategie: Nasdaq-Bot“). Für „Volles Risiko“ und „Langfristig“ waren die Daten zu Leerverkäufen schlecht: Seit 2018 hätten sie dort 5,6 und 1,5 Punkte pro Jahr gekostet. Die Regeln der anderen Konten bleiben, wie sie sind, sonst sagt deren Ergebnis nichts mehr aus.
 
 ## Nach Steuern
 
@@ -247,19 +287,25 @@ Der Bot muss fast jeden Gewinn im selben Jahr versteuern, ein gewöhnlicher ETF 
 | Volles Risiko | 35.235 € | 30.334 € |
 | Bot mit Gold | 50.862 € | 40.459 € |
 | Langfristig | 42.696 € | 35.372 € |
+| Nasdaq-Bot | 99.037 € | 66.528 € |
 | S&P-500-ETF | 35.350 € | 31.709 € |
+| Nasdaq-100-ETF | 48.163 € | 42.156 € |
 | **1.000 € auf einmal** | | |
 | Bot | 4.735 € | 4.563 € |
 | Volles Risiko | 4.446 € | 4.421 € |
 | Bot mit Gold | 6.419 € | 6.065 € |
 | Langfristig | 4.807 € | 4.694 € |
+| Nasdaq-Bot | 16.298 € | 13.352 € |
 | S&P-500-ETF | 3.948 € | 3.667 € |
+| Nasdaq-100-ETF | 6.397 € | 5.664 € |
 | **20.000 € auf einmal** | | |
 | Bot | 94.697 € | 70.003 € |
 | Volles Risiko | 88.911 € | 65.815 € |
 | Bot mit Gold | 128.382 € | 87.418 € |
 | Langfristig | 96.146 € | 69.796 € |
+| Nasdaq-Bot | 325.969 € | 179.515 € |
 | S&P-500-ETF | 78.959 € | 68.337 € |
+| Nasdaq-100-ETF | 127.939 € | 108.275 € |
 
 Bei 1.000 € fängt der Freibetrag fast alles ab. Je mehr Geld im Konto ist, desto kleiner wird der Vorsprung des Bots, und „Volles Risiko“ fällt hinter den einfachen ETF zurück. Bei „Langfristig“ bliebe in Wirklichkeit etwas mehr übrig, denn die Steuer auf eine Aktie fällt erst beim Verkauf an, hier ist sie jedes Jahr abgezogen. Nicht enthalten sind die Vorabpauschale beim ETF und die Regel, dass Verluste aus Aktien nur mit Gewinnen aus Aktien verrechnet werden.
 
@@ -319,10 +365,10 @@ Bei der zweiten Prüfung am 22. Dezember 2026 fielen rund 20 Fehler auf, die den
 
 ## Grenzen
 
-- **Größere Verluste sind möglich.** 2015 bis 2026 gab es keine lange Krise. Seit 1951 gerechnet verlor allein der Index-Teil auf Stufe 2,0 zeitweise 51 %, auf Stufe 1,0 waren es 34 %, auf Stufe 3,0 („Bot mit Gold“) rund 70 %.
+- **Größere Verluste sind möglich.** 2015 bis 2026 gab es keine lange Krise. Seit 1951 gerechnet verlor allein der Index-Teil auf Stufe 2,0 zeitweise 51 %, auf Stufe 1,0 waren es 34 %, auf Stufe 3,0 („Bot mit Gold“) rund 70 %. Mit dem Nasdaq-100 („Nasdaq-Bot“) wären es seit 1985 zeitweise 78 % gewesen.
 - **Verschwundene Firmen**: Von den kleineren Firmen, die vor 2023 pleitegingen oder übernommen wurden, fehlt ein Teil. Das macht Ergebnisse meist etwas zu gut.
 - **Nachrichten von 2024**: Dafür gibt es fast keine freien Archive. Ab 2025 fehlen die Nachrichten verschwundener Firmen.
 - **Übernahmen**: Die größten Einzelverluste entstanden, wenn eine leerverkaufte Firma über Nacht übernommen wurde.
 - **Das Sprachmodell** auf dem eigenen Rechner lässt sich nicht ehrlich an der Vergangenheit testen, weil es sie aus dem Training kennen kann. Es kommentiert deshalb nur. Seine Noten werden gespeichert und mit dem verglichen, was danach passiert.
 
-Was die vier Strategien wirklich können, zeigen erst die Übungskonten. Das des Bots läuft seit dem 22. Dezember 2026, die anderen drei und das von Sonnet starten einen Tag später. Der Vergleich aller Konten mit dem S&P 500 steht im Dashboard unter „Ergebnis“.
+Was die fünf Strategien wirklich können, zeigen erst die Übungskonten. Das des Bots läuft seit dem 22. Dezember 2026, die anderen vier und das von Sonnet starten einen Tag später. Der Vergleich aller Konten mit dem S&P 500 steht im Dashboard unter „Ergebnis“.
