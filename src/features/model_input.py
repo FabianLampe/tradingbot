@@ -14,7 +14,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from src import machine
-from src.features import fundamental_features, influence, insider_features, news_features as nf, panel
+from src.features import fundamental_features, influence, insider_features, news_features as nf, panel, short_features
 from src.features.panel import Market
 
 HORIZONS = (5, 10, 20)
@@ -82,7 +82,7 @@ def build(until=None, verbose: bool = False, horizons=HORIZONS, read: Container[
     ok = panel.tradable(m)
     res, beta = panel.residual_returns(m)
     log("Kurse, Restrenditen")
-    feats = {} if read is None else Compact(ok, read, ("beta", "ivol_63", *PEERS, "peer_res_5", "peer_ret_21"))
+    feats = {} if read is None else Compact(ok, read, ("beta", "ivol_63", *PEERS, "peer_res_5", "peer_ret_21", "shares_out"))
     group: dict[str, str] = {}
 
     def label(kind: str) -> None:
@@ -120,6 +120,9 @@ def build(until=None, verbose: bool = False, horizons=HORIZONS, read: Container[
     fundamental_features.fundamental_features(m, ok, out=feats)
     label("fund")
     log("Bilanzmerkmale")
+    short_features.short_features(m, feats["shares_out"], feats)
+    label("short")
+    log("Leerverkäufe")
 
     graphs = {"returns": influence.return_graph(m, beta), "news": influence.news_graph(m, together),
               "industry": influence.industry_graph(m)}

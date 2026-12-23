@@ -110,9 +110,11 @@ def fundamental_features(m: Market, ok: np.ndarray, table: pd.DataFrame | None =
     have, s_when = _latest(m, d, "shares")
     pf, sf = split_factors(m)
     base = np.take_along_axis(sf, np.clip(s_when, 0, len(sf) - 1), axis=0)
-    cap = lag((m.px * pf).astype(np.float32)) * lag(np.ones(m.shape, np.float32)) * (have * np.where(s_when >= 0, sf / base, np.nan))
+    count = have * np.where(s_when >= 0, sf / base, np.nan)    # on the basis of each day
+    out["shares_out"] = count.astype(np.float32)
+    cap = lag((m.px * pf).astype(np.float32)) * lag(np.ones(m.shape, np.float32)) * count
     cap = np.where(cap > 1e7, cap, np.nan)
-    del pf
+    del pf, count
     # Share count a year ago, brought to today's split basis. The older report may
     # or may not have been restated, so the smaller of both changes is used.
     year_ago = np.vstack([np.ones((252, sf.shape[1])), sf[:-252]])

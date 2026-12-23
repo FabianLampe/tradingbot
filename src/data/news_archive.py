@@ -35,21 +35,9 @@ COLUMNS = ["key", "symbol", "known_at", "date_only", "title", "publisher", "sour
 AGAIN = pd.Timedelta(days=5)          # the same headline about the same company within this time is no news
 
 
-def _map_symbols(sym: pd.Series, dates: pd.Series, wanted: set[str]) -> pd.Series:
-    """Ticker as printed in the source -> price-series id (NaN if unknown)."""
-    sym = sym.astype(str).str.upper().str.replace(".", "-", regex=False)
-    changed = sym.isin({*universe.RENAMED, *universe.REUSED, *universe.ticker_table()})      # not always the same share
-    pairs = pd.DataFrame({"sym": sym[changed], "day": dates[changed]})
-    who = pairs.drop_duplicates()
-    who = who.assign(id=[universe.series_id(s, d) for s, d in zip(who["sym"], who["day"])])
-    out = sym.copy()
-    out[changed] = pairs.merge(who, on=["sym", "day"], how="left")["id"].to_numpy()
-    return out.where(out.isin(wanted))
-
-
 def _finish(df: pd.DataFrame, source: str, wanted: set[str]) -> pd.DataFrame:
     df = df.dropna(subset=["title", "stamp"]).copy()
-    df["symbol"] = _map_symbols(df["symbol"], df["stamp"].dt.normalize(), wanted)
+    df["symbol"] = universe.series_ids(df["symbol"], df["stamp"].dt.normalize(), wanted)
     df = df.dropna(subset=["symbol"])
     df["title"] = df["title"].map(normalise)
     df = df[df["title"].str.len() >= 8]

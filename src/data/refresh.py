@@ -1,4 +1,4 @@
-"""Brings all data up to date before a decision: prices, news, filings, accounts, insiders.
+"""Brings all data up to date before a decision: prices, news, filings, accounts, insiders, short sales.
 
 A missing news source is reported but does not stop the bot. Missing prices do:
 deciding on old prices would be worse than not deciding at all.
@@ -12,14 +12,14 @@ from concurrent.futures import ThreadPoolExecutor
 import pandas as pd
 
 import config
-from src.data import calendar, fundamentals, insiders, macro, news_live, prices, sec_events, us_universe
+from src.data import calendar, fundamentals, insiders, macro, news_live, prices, sec_events, short_interest, us_universe
 from src.features.text_encoder import encode_missing
 from src.german import number, percent
 from src.storage import db
 
 STATE = config.META_DIR / "refresh.json"
 MOST_TRADED = 2000          # 1,500 are tradable; the rest are candidates for the next review
-FUNDS = ["SPY", "GLD"]                          # the index and gold
+FUNDS = ["SPY", "QQQ", "GLD", "IBIT"]           # the two indexes, gold and Bitcoin
 
 
 def read_state() -> dict:
@@ -113,8 +113,8 @@ def update_all(held: tuple[str, ...] = (), everything: bool = False, log=print) 
         attempt("Bilanzen", update_accounts, log)
         attempt("Insiderkäufe", lambda: insiders.update(log=log))
 
-    with ThreadPoolExecutor(3) as pool:
-        jobs = [pool.submit(market), pool.submit(sec),
+    with ThreadPoolExecutor(4) as pool:
+        jobs = [pool.submit(market), pool.submit(sec), pool.submit(attempt, "Leerverkäufe", short_interest.update, log),
                 pool.submit(attempt, "Schlagzeilen", news_live.update_headlines, symbols, log)]
         for j in jobs:
             j.result()

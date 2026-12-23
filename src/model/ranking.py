@@ -17,6 +17,7 @@ Slow signals decide what to hold, fast ones mainly when to buy or sell.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -31,6 +32,7 @@ SLOW_RATE = 0.0035                   # expected return per day, per sigma of sco
 FAST_REACH = 0.018                   # the same for the fast score, summed over its whole life
 CLIP = 3.0
 FIRST = "2013-01-02"
+SELLERS = "Leerverkäufer"            # a voice that only some strategies listen to, see with_short_sellers()
 
 
 def speed(group: str) -> str:
@@ -48,6 +50,18 @@ class Ranking:
         """Expected company-specific return over `horizon` days."""
         z = SLOW_RATE * horizon * np.clip(self.slow, -CLIP, CLIP) + FAST_REACH * np.clip(self.fast, -CLIP, CLIP)
         return z * ivol
+
+
+def with_short_sellers(r: Ranking, feats: Mapping[str, np.ndarray], ok: np.ndarray, weight: float) -> Ranking:
+    """The ranking with one more group: a share that many investors sell short counts as worse. The part sold short and
+    the days it would take to buy it back count alike, the change since the last report half. `weight` compares the group
+    with all slow signals together. Without a report, as before 2018, everything stays as it is."""
+    v = -2 * (rank_gpu(feats["short_part"], ok) + rank_gpu(feats["short_days"], ok) + 0.5 * rank_gpu(feats["short_change"], ok))
+    v = np.where(ok, v, np.nan)
+    known = np.flatnonzero(np.abs(np.nan_to_num(v)).max(axis=1) > 0)
+    part = np.full(ok.shape, np.nan, np.float32)
+    part[known] = weight * (v[known] - np.nanmean(v[known], axis=1, keepdims=True)) / np.nanstd(v[known], axis=1, keepdims=True)
+    return Ranking(slow=r.slow + np.nan_to_num(part), fast=r.fast, parts={**r.parts, SELLERS: part}, weights=r.weights)
 
 
 def quarter_starts(days: pd.DatetimeIndex, first: int) -> list[int]:

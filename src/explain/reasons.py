@@ -1,6 +1,6 @@
 """Explains in plain German why a share is ranked high or low.
 
-The ranking is a sum of eleven groups of signals. Each contributes a known number,
+The ranking is a sum of about a dozen groups of signals. Each contributes a known number,
 so the explanation is not a guess about a black box but the calculation itself.
 """
 from __future__ import annotations
@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from src.german import percent
-from src.model.ranking import CLIP, FAST_REACH, SLOW_RATE, Ranking, speed
+from src.model.ranking import CLIP, FAST_REACH, SELLERS, SLOW_RATE, Ranking, speed
 from src.portfolio import hold
 from src.portfolio.builder import HORIZON, SMALLEST_BET
 
@@ -25,11 +25,12 @@ WHAT = {
     "Substanz": "Gewinn, Kassenzufluss und Schulden",
     "Verwässerung": "neue Aktien ausgegeben oder zurückgekauft, Alter der Firma",
     "Saison & Umsatz": "gleicher Monat in früheren Jahren, ungewöhnlicher Handel",
+    SELLERS: "wie viele Anleger mit Leerverkäufen gegen die Firma wetten",
 }
 
 
 FACTS = ("off_high", "res_5", "earn_age", "ear", "surprise", "tone_21", "tone_change", "n_upgrade", "n_target_up", "n_downgrade",
-         "n_target_down", "ins_buy", "peer_ret_21", "q_roe", "q_gross", "val_fcf", "s_profit", "s_cash", "issuance", "age")  # read by facts()
+         "n_target_down", "ins_buy", "peer_ret_21", "q_roe", "q_gross", "val_fcf", "s_profit", "s_cash", "issuance", "age", "short_part", "short_days")  # read by facts()
 
 
 def contributions(r: Ranking, t: int, horizon: int = 40) -> dict[str, np.ndarray]:
@@ -67,7 +68,7 @@ def facts(x, t, j=None) -> pd.DataFrame:
         "up": at("n_upgrade") + at("n_target_up"), "down": at("n_downgrade") + at("n_target_down"),
         "insiders": np.expm1(at("ins_buy")), "peers_21": at("peer_ret_21"), "roe": at("q_roe"),
         "gross": at("q_gross"), "fcf": at("val_fcf"), "profit": at("s_profit"), "cash": at("s_cash"),
-        "issued": at("issuance"), "age": at("age")}, index=np.array(m.ids)[j])
+        "issued": at("issuance"), "age": at("age"), "sold_short": at("short_part"), "cover": at("short_days")}, index=np.array(m.ids)[j])
 
 
 def phrase(g: str, up: bool, v: pd.Series, friends: list[str]) -> str:
@@ -98,6 +99,11 @@ def phrase(g: str, up: bool, v: pd.Series, friends: list[str]) -> str:
         if ok("own_5") and (v.own_5 < 0) == up and abs(v.own_5) > 0.01:
             return f"in 5 Tagen {_pct(v.own_5, 1)} gegenüber Markt und Branche, Gegenbewegung wahrscheinlich"
         return "zuletzt zu stark gefallen" if up else "zuletzt zu stark gestiegen"
+    if g == SELLERS:
+        part = f"{percent(v.sold_short, False)} der Aktien leerverkauft" if ok("sold_short") else ""
+        if not up and ok("cover") and v.cover >= 2:
+            part += f"{', ' if part else ''}Rückkauf würde {v.cover:.0f} Tage dauern"
+        return f"{'wenige' if up else 'viele'} wetten gegen die Firma" + (f" ({part})" if part else "")
     return {
         ("Qualität", True): "verdient mehr als die Branche", ("Qualität", False): "verdient weniger als die Branche",
         ("Bewertung", True): "günstig im Vergleich zur Branche", ("Bewertung", False): "teuer im Vergleich zur Branche",
@@ -120,6 +126,11 @@ def bet_ended(stake: float) -> str:
     """Why a bet ends although the share still ranks well. `stake` = part of the account it would deserve today."""
     return "erwarteter Gewinn ist für das Risiko zu klein geworden" if stake < SMALLEST_BET else \
         "Geld wird für noch besser bewertete Aktien gebraucht"
+
+
+def too_crowded(part: float) -> str:
+    """Why a short sale ends or never begins although the share ranks badly. `part` of the shares sold short by all investors."""
+    return f"schon {percent(part, False, 0)} der Aktien sind leerverkauft, das Leihen ist dann teuer oder gar nicht möglich"
 
 
 def bad_news(code: int, v: pd.Series, headline: str = "") -> str:

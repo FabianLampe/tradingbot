@@ -191,6 +191,18 @@ def series_id(ticker: str, date=None, grace_days: int = 0) -> str:
     return t
 
 
+def series_ids(ticker: pd.Series, day: pd.Series, wanted: set[str]) -> pd.Series:
+    """The same for whole columns: tickers as printed in a source on some day -> price series, NaN if not in `wanted`."""
+    ticker = ticker.astype(str).str.upper().str.replace(".", "-", regex=False)
+    changed = ticker.isin({*RENAMED, *REUSED, *ticker_table()})               # not always the same share
+    pairs = pd.DataFrame({"ticker": ticker[changed], "day": day[changed]})
+    who = pairs.drop_duplicates()
+    who = who.assign(id=[series_id(s, d) for s, d in zip(who["ticker"], who["day"])])
+    out = ticker.copy()
+    out[changed] = pairs.merge(who, on=["ticker", "day"], how="left")["id"].to_numpy()
+    return out.where(out.isin(wanted))
+
+
 def members_on(date, members) -> set[str]:
     """Price-series ids of an index member list that was valid on `date`."""
     return {series_id(t, date, grace_days=60) for t in members}

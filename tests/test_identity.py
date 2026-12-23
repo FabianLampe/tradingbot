@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.data import news_archive, sec_events, universe, us_universe
+from src.data import sec_events, universe, us_universe
 from src.storage import db
 
 DAYS = pd.bdate_range("2012-01-02", "2019-12-30", name="date")
@@ -126,7 +126,7 @@ def test_a_ticker_means_the_company_of_that_day(tickers, ticker, day, series):
 def test_old_headlines_go_to_the_company_they_were_written_about(tickers):
     sym = pd.Series(["IIVI", "COHR", "COHR", "bbby", "AAPL", "ZZZ"], index=[3, 5, 7, 9, 11, 13])
     day = pd.Series(pd.to_datetime(["2020-01-06", "2020-01-06", "2024-01-08", "2019-01-07", "2024-01-08", "2024-01-08"]), index=sym.index)
-    out = news_archive._map_symbols(sym, day, {"COHR", "COHR.OLD", "BBBY.OLD", "NXH", "AAPL"})
+    out = universe.series_ids(sym, day, {"COHR", "COHR.OLD", "BBBY.OLD", "NXH", "AAPL"})
     assert out.tolist()[:5] == ["COHR", "COHR.OLD", "COHR", "BBBY.OLD", "AAPL"] and pd.isna(out.iloc[5])
 
 
