@@ -17,9 +17,9 @@ import numpy as np
 import pandas as pd
 
 import config
-from src.explain import review
+from src.explain import headlines, reasons, review
 from src.model import ranking, table
-from src.portfolio import gold, settings, simulator, strategies
+from src.portfolio import gold, hold, settings, simulator, strategies
 from src.portfolio.builder import market_exposure
 from src.portfolio.strategies import Strategy
 
@@ -27,6 +27,8 @@ OUT = config.DATA_DIR / "results"
 START = "2015-01-02"
 UNSEEN_FROM = "2025-12-19"                      # first day that was not used for development
 NEWS_SIGNALS = ("Nachrichten", "peer_tone_5", "peer_news_alpha_20")
+# All features that the ranking, the rules and the explanations look at. Keeping only them saves half of the memory.
+READ = frozenset({f for group in ranking.PRIOR.values() for f in group} | set(reasons.FACTS) | set(hold.FEATURES))
 
 # strategy -> name -> (changes to its rules, which ranking, only S&P 500 members?); the first one is the strategy itself
 VARIANTS: dict[str, dict[str, tuple[dict, str, bool]]] = {
@@ -51,6 +53,12 @@ VARIANTS: dict[str, dict[str, tuple[dict, str, bool]]] = {
         "Gold immer, auch im Abwärtstrend": ({"gold_trend": False}, "voll", False),
         "Ohne Leerverkäufe": ({"short_book": 0.0}, "voll", False),
         "Marktrisiko wie beim Bot (Stufe 2.0)": ({"dial": 2.0, "max_beta": 2.0}, "voll", False)},
+    strategies.HOLD.name: {
+        strategies.HOLD.name: ({}, "voll", False),
+        "Nachrichten sind egal": ({"strict": 1.0}, "voll", False),
+        "Jede schlechte Nachricht verkauft": ({"strict": 0.0}, "voll", False),
+        "Nie verkaufen": ({"keep": 1.0, "strict": 1.0}, "voll", False),
+        "Nur Aktien, kein Hebel": ({"own": 1.0}, "voll", False)},
 }
 # Each strategy 20 times more, each time with scores that are nudged by 2 % of their usual spread. At the
 # edge of the lists other shares win, and the spread of the results shows how much of them is luck.
@@ -79,18 +87,19 @@ def _worker(job: tuple) -> tuple[pd.DataFrame, np.ndarray | None]:
     ok = np.asarray(arr["ok"]) & (np.asarray(arr["sp500"]) if sp_only else True)
     score, rules = np.load(p / f"score_{which}.npy"), replace(c.rules, **change)
     res = simulator.simulate(m, nudged(score, seed[0]) if seed else score, ok, arr["ivol"], start, m.shape[0], c.costs,
-                             rules, c.weekday, np.asarray(arr["rf"]), gold_prices=pd.read_pickle(p / "gold.pkl") if rules.gold else None)
+                             rules, c.weekday, np.asarray(arr["rf"]), gold_prices=pd.read_pickle(p / "gold.pkl") if rules.gold else None,
+                             news=np.load(p / "news.npy", mmap_mode="r") if rules.own else None)
     return res.daily, res.weights if name == s.name else None
 
 
-def simulate_all(x, scores: dict[str, np.ndarray], workers: int = 8) -> dict[str, tuple[dict[str, pd.DataFrame], np.ndarray]]:
+def simulate_all(x, scores: dict[str, np.ndarray], news: np.ndarray, workers: int = 8) -> dict[str, tuple[dict[str, pd.DataFrame], np.ndarray]]:
     """Every variant in its own process; strategy -> ({name: daily table}, weights of the strategy itself)."""
     m = x.m
     start = int(m.days.searchsorted(pd.Timestamp(START)))
     with tempfile.TemporaryDirectory(prefix="tradingbot_") as folder:
         p = Path(folder)
         for k, v in {"ao": m.ao, "ac": m.ac, "adv": m.adv, "ok": x.ok, "sp500": m.sp500, "ivol": x.ivol,
-                     "sector": m.sector, "rf": simulator.money_market(m.days)}.items():
+                     "sector": m.sector, "rf": simulator.money_market(m.days), "news": news}.items():
             np.save(p / f"{k}.npy", v)
         for k, v in scores.items():
             np.save(p / f"score_{k}.npy", v)
@@ -141,7 +150,7 @@ def summary(daily: dict[str, pd.DataFrame], spy: pd.Series, quality: pd.DataFram
     return out
 
 
-def _save(s: Strategy, x, r: ranking.Ranking, score: np.ndarray, daily: dict[str, pd.DataFrame], weights: np.ndarray,
+def _save(s: Strategy, x, r: ranking.Ranking, score: np.ndarray, news: np.ndarray, daily: dict[str, pd.DataFrame], weights: np.ndarray,
           spy: pd.Series, quality: pd.DataFrame, out: Path) -> dict:
     """Result of one strategy with everything the dashboard shows about it."""
     luck = pd.DataFrame({n: daily.pop(n)["ret"] for n in LUCK})
@@ -158,7 +167,7 @@ def _save(s: Strategy, x, r: ranking.Ranking, score: np.ndarray, daily: dict[str
                   "weight": weights[t, j]}).to_parquet(out / "positions.parquet", index=False)
     n = len(own)                                             # the last opening has no return yet
     equity = own["equity"].to_numpy()
-    trades = review.trades(x, r, score, weights[:n], equity, start, rules)
+    trades = review.trades(x, r, score, weights[:n], equity, start, rules, news)
     trades.to_parquet(out / "trades.parquet", index=False)
     days = own.index
     ends = sorted({*pd.Series(range(n), days).groupby(days.year).last(), int(days.searchsorted(pd.Timestamp(UNSEEN_FROM))) - 1})
@@ -171,11 +180,13 @@ def _save(s: Strategy, x, r: ranking.Ranking, score: np.ndarray, daily: dict[str
 def run(x, r: ranking.Ranking, r_without: ranking.Ranking, out: Path = OUT) -> dict[str, dict]:
     """All strategies; returns the summary of each."""
     score = score_of(r)
-    played = simulate_all(x, {"voll": score, "ohne_news": score_of(r_without)})
+    start = int(x.m.days.searchsorted(pd.Timestamp(START)))
+    news = hold.bad_news(headlines.events_of_the_past(x.m.days, x.m.ids), x.feats, x.ok, r.parts["Nachrichten"], start)
+    played = simulate_all(x, {"voll": score, "ohne_news": score_of(r_without)}, news)
     spy, quality = simulator.benchmark(x.m), signal_quality(x, r)
-    results = {s.name: _save(s, x, r, score, *played[s.name], spy, quality, out / s.results) for s in strategies.ALL}
+    results = {s.name: _save(s, x, r, score, news, *played[s.name], spy, quality, out / s.results) for s in strategies.ALL}
     # the same for every strategy
     quality[quality.index >= START].to_parquet(out / "signals.parquet")
     r.weights.to_parquet(out / "trust.parquet", index=False)
-    review.forecast_check(x, r, score, int(x.m.days.searchsorted(pd.Timestamp(START)))).to_parquet(out / "forecast.parquet", index=False)
+    review.forecast_check(x, r, score, start).to_parquet(out / "forecast.parquet", index=False)
     return results

@@ -7,10 +7,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.explain import reasons, review
+from src.explain import headlines, reasons, review
 from src.features import panel
 from src.model.ranking import Ranking, speed
-from src.portfolio import savings, settings, simulator, strategies
+from src.portfolio import hold, savings, settings, simulator, strategies
 from src.portfolio.builder import Costs, Rules
 
 START, STOP = 300, 500
@@ -176,3 +176,37 @@ def test_the_check_shows_whether_forecasts_came_true(market, signal, ranking, mo
     d = review.forecast_check(x, ranking, ranking.alpha(np.ones(market.shape), 40), START).set_index(["year", "group"])
     assert d["forecast"].unstack()[5].gt(d["forecast"].unstack()[1]).all()
     assert abs(d["real"].unstack()[5] - d["real"].unstack()[1]).max() < 0.03          # invented numbers know nothing
+
+
+def test_a_sale_on_bad_news_is_explained_with_the_day_of_the_sale(market, signal, ranking, monkeypatch):
+    rules = hold.Rules(own=0.7, names=15, short_book=0.0, long_min=0.0, strict=0.0)
+    news = np.where(np.random.default_rng(8).random(market.shape) < 0.03, hold.SLUMP, 0).astype(np.uint8)
+    score = ranking.alpha(np.ones(market.shape, np.float32), review.HORIZON)
+    res = simulator.simulate(market, score, signal[1], signal[2], START, STOP, Costs(), rules, rf=np.zeros(len(market.days)), news=news)
+    x = look(market, signal)
+    x.feats["earn_age"] = np.zeros(market.shape, np.float32)
+    x.feats["ear"] = np.repeat(-np.arange(len(market.days), dtype=np.float32)[:, None] / 1000, market.shape[1], axis=1)      # another number every day
+    monkeypatch.setattr(review.headlines, "of_the_past", lambda days, sales: [f"{s.symbol} {days[s.t].date()}" for s in sales.itertuples()])
+    d = review.trades(x, ranking, score, res.weights[:len(res.daily)], res.daily["equity"].to_numpy(), START, rules, news)
+    bad = d[d["bad_news"]]
+    assert len(bad) > 5 and (d["bad_news"] <= d["closed"].notna()).all()
+    for r in bad.itertuples():
+        t = market.days.get_loc(r.closed)
+        assert r.why_closed.startswith(f"Schlechte Nachricht: Kurs nach den Quartalszahlen {-t / 10:+.1f} %".replace(".", ","))
+        assert f"„{r.symbol} {r.closed.date()}“. Mit Rang " in r.why_closed and news[t, market.ids.index(r.symbol)]
+    assert not d.loc[~d["bad_news"], "why_closed"].str.contains("Schlechte Nachricht").any()
+
+
+def test_headlines_after_the_sale_are_not_quoted(monkeypatch):
+    days = pd.bdate_range("2026-01-05", periods=40)
+    title = ["XYZ downgraded long ago", "XYZ downgraded", "XYZ downgraded too late", "ABC downgraded"]
+    n = pd.DataFrame({"key": range(4), "symbol": ["XYZ", "XYZ", "XYZ", "ABC"], "known_at": days[[5, 20, 23, 21]].tz_localize("UTC"), "date_only": False,
+                      "n_tags": 1, "flags": headlines.EVENT[hold.DOWNGRADE], "title": title})
+    monkeypatch.setattr(headlines.news_archive, "load", lambda columns: n[columns])
+    monkeypatch.setattr(headlines.calendar, "decision_day", lambda known, date_only, days: known.dt.tz_localize(None))
+    monkeypatch.setattr(headlines, "tones", lambda news: np.full(len(news), -0.9))
+    ask = lambda *t: headlines.of_the_past(days, pd.DataFrame({"symbol": "XYZ", "t": t, "code": hold.DOWNGRADE}))
+    assert ask(20, 22, 23, 5, 15) == ["XYZ downgraded", "XYZ downgraded", "XYZ downgraded too late", "XYZ downgraded long ago", ""]
+    told = headlines.events_of_the_past(days, ["ABC", "XYZ"])
+    assert np.argwhere(told).tolist() == [[5, 1], [20, 1], [21, 0], [23, 1]]
+    assert headlines.of_the_past(days, pd.DataFrame({"symbol": [], "t": [], "code": []})) == []

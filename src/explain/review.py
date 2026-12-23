@@ -10,13 +10,14 @@ import numpy as np
 import pandas as pd
 
 from src.data import names
-from src.explain import reasons
+from src.explain import headlines, reasons
 from src.features import panel
 from src.model.ranking import Ranking
-from src.portfolio import builder, simulator
+from src.portfolio import builder, hold, simulator
 from src.portfolio.builder import HORIZON, Rules
 
 GROUPS = 10
+LATER = 120                                      # trading days a sold share is still followed
 
 
 def runs(weights: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -51,13 +52,16 @@ def _friends(x, t: int, j: int) -> list[str]:
 
 
 def why_closed(long: bool, was: pd.Series, now: pd.Series, fact: pd.Series, friends: list[str], rules: Rules,
-               stake: float = np.nan) -> str:
-    """`was` and `now`: rank and points on the day of the purchase and of the sale. `stake`: see _still_good."""
+               stake: float = np.nan, news: str = "") -> str:
+    """`was` and `now`: rank and points on the day of the purchase and of the sale. `stake`: see _still_good,
+    `news`: see _bad_news."""
     if not fact["quoted"]:
         return "wird nicht mehr gehandelt, meist nach einer Übernahme"
     if not np.isfinite(now["rank"]):
         return "gehört nicht mehr zu den 1.500 meistgehandelten Firmen mit aktuellem Quartalsbericht und Kurs über 5 $"
-    if fact["adv"] < rules.min_adv:
+    if news:
+        return f"{news}. Mit Rang {now['rank']:.0f} von {now['of']:.0f} nicht gut genug, um trotzdem zu bleiben"
+    if fact["adv"] < rules.min_adv and not getattr(rules, "own", 0.0):
         return "wird zu wenig gehandelt"
     if not long and fact["vol"] > rules.short_max_vol:
         return "schwankt zu stark für einen Leerverkauf"
@@ -84,6 +88,33 @@ def _still_good(x, score: np.ndarray, t: np.ndarray, j: np.ndarray, vol: np.ndar
     return np.where(liquid[t, j] & (better < rules.names * rules.leave), rules.bet * gain / risk, np.nan)
 
 
+def _bad_news(x, score: np.ndarray, t: np.ndarray, j: np.ndarray, fact: pd.DataFrame, rules: Rules, news: np.ndarray | None) -> list[str]:
+    """Shares for the long run: the bad news behind a sale with its headline. Empty if the rank is the reason."""
+    out = [""] * len(t)
+    if not getattr(rules, "own", 0.0):
+        return out
+    liquid = x.ok & (x.m.adv >= rules.min_adv) & np.isfinite(score) & np.isfinite(x.ivol)
+    k = [i for i, (d, c) in enumerate(zip(t, j))
+         if hold.because_of_news(hold.place(score[d], x.ok[d], liquid[d])[c], news[d, c], rules)]
+    sales = pd.DataFrame({"symbol": np.array(x.m.ids)[j[k]], "t": t[k], "code": news[t[k], j[k]]})
+    for i, code, title in zip(k, sales["code"], headlines.of_the_past(x.m.days, sales)):
+        out[i] = reasons.bad_news(int(code), fact.iloc[i], title)
+    return out
+
+
+def _afterwards(price: np.ndarray, index: np.ndarray, ok: np.ndarray, b: np.ndarray, j: np.ndarray, sold: np.ndarray) -> pd.DataFrame:
+    """What a share and the S&P 500 did in the LATER days after its sale in row `b`, and which part of all tradable
+    companies did worse than the index in that time. NaN if these days are not over yet."""
+    end = b + LATER
+    known = sold & (end < len(price))
+    out = pd.DataFrame(np.nan, index=range(len(b)), columns=["after", "after_index", "after_guess"])
+    for i in np.flatnonzero(known):
+        others = price[end[i], ok[b[i]]] / price[b[i], ok[b[i]]] - 1
+        change = index[end[i]] / index[b[i]] - 1
+        out.iloc[i] = price[end[i], j[i]] / price[b[i], j[i]] - 1, change, np.mean(others[np.isfinite(others)] < change)
+    return out
+
+
 def _book(m, weights: np.ndarray, equity: np.ndarray, start: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """At every opening: price and gain so far of each share, and the value of the account (1 = starting capital)."""
     last = pd.DataFrame(m.ac).ffill().to_numpy()
@@ -93,9 +124,10 @@ def _book(m, weights: np.ndarray, equity: np.ndarray, start: int) -> tuple[np.nd
     return price, np.vstack([np.zeros((1, gain.shape[1])), np.cumsum(gain, axis=0)]), worth
 
 
-def trades(x, r: Ranking, score: np.ndarray, weights: np.ndarray, equity: np.ndarray, start: int, rules: Rules) -> pd.DataFrame:
+def trades(x, r: Ranking, score: np.ndarray, weights: np.ndarray, equity: np.ndarray, start: int, rules: Rules,
+           news: np.ndarray | None = None) -> pd.DataFrame:
     """One row per position. `weights` [day, company] begin at row `start` of the market,
-    `equity` is the value of the account after each of these days (1 = start)."""
+    `equity` is the value of the account after each of these days (1 = start), `news` see hold.bad_news."""
     m, n = x.m, len(weights)
     price, gain, _ = _book(m, weights, equity, start)
     j, a, b = runs(weights)
@@ -109,11 +141,15 @@ def trades(x, r: Ranking, score: np.ndarray, weights: np.ndarray, equity: np.nda
     was, now = standing(r, score, x.ok, t0, j), standing(r, score, x.ok, t1, j)
     f0, f1 = reasons.facts(x, t0, j), reasons.facts(x, t1, j)
     f1["quoted"] = np.isfinite(m.ao[t1, j])
+    bad = [""] * len(j)
+    for k, text in zip(np.flatnonzero(done), _bad_news(x, score, t1[done], j[done], f1[done], rules, news)):
+        bad[k] = text
     move = price[b, j] / price[a, j] - 1
     points = was[list(r.parts)]
     sign = np.where(long, 1.0, -1.0)
     open_ = m.bench["ao"].to_numpy(np.float64)
     index = open_[t1] / open_[t0] - 1                        # what the S&P 500 did in the same days
+    after = _afterwards(price, open_[start:], x.ok[start:], b, j, done & f1["quoted"].to_numpy())
     other = [price[q, x.ok[s]] / price[p, x.ok[s]] - 1 for p, q, s in zip(a, b, t0)]
     called = names.table()
     d = pd.DataFrame({
@@ -128,9 +164,10 @@ def trades(x, r: Ranking, score: np.ndarray, weights: np.ndarray, equity: np.nda
         "guess": [np.mean(o > i if up else o < i) for o, i, up in zip(other, index, long)],
         "main": np.array(list(r.parts))[(points.to_numpy() * sign[:, None]).argmax(1)],
         "why": [size[k] + reasons.explain(points.iloc[k], f0.iloc[k], _friends(x, t0[k], j[k]), long[k]) for k in range(len(j))],
-        "why_closed": [why_closed(long[k], was.iloc[k], now.iloc[k], f1.iloc[k], _friends(x, t1[k], j[k]), rules, still[k])
-                       if done[k] else "" for k in range(len(j))]})
-    return pd.concat([d, points.add_prefix("g:").astype(np.float32)], axis=1).sort_values(["opened", "rank"]).reset_index(drop=True)
+        "why_closed": [why_closed(long[k], was.iloc[k], now.iloc[k], f1.iloc[k], _friends(x, t1[k], j[k]), rules, still[k], bad[k])
+                       if done[k] else "" for k in range(len(j))],
+        "bad_news": np.array(bad) != ""})
+    return pd.concat([d, after, points.add_prefix("g:").astype(np.float32)], axis=1).sort_values(["opened", "rank"]).reset_index(drop=True)
 
 
 def pieces(m, weights: np.ndarray, equity: np.ndarray, start: int, cuts: list[int]) -> pd.DataFrame:

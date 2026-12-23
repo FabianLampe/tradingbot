@@ -1,5 +1,6 @@
 """Shares for the long run (config/langfristig.yaml): when they stay, when they are sold, and what the reasons say."""
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -7,7 +8,7 @@ import pytest
 
 from src.explain import headlines, reasons, review
 from src.features.text_rules import rule_bits
-from src.portfolio import hold, simulator
+from src.portfolio import hold, settings, simulator, strategies
 from src.portfolio.builder import Costs
 from src.portfolio.hold import DOWNGRADE, GLOOM, OUTLOOK, SLUMP, Rules
 from src.runtime import daily, paper
@@ -224,3 +225,119 @@ def test_the_future_changes_nothing(played, market, signal):
     other[cut:], bad[cut:] = -other[cut:], GLOOM
     again = simulator.simulate(market, other, ok, ivol, START, STOP, Costs(), RULES, rf=np.full(len(market.days), 0.03), news=bad)
     assert (again.weights[:cut - START] == res.weights[:cut - START]).all() and (again.weights[cut - START:] != res.weights[cut - START:]).any()
+
+
+def test_only_one_strategy_holds_for_the_long_run(tmp_path):
+    c = settings.load(strategies.HOLD.config)
+    assert (c.rules.own, c.rules.names, c.rules.keep, c.rules.strict, c.rules.pause, c.rules.most) == (0.7, 15, 0.5, 0.2, 120, 3.0)
+    assert c.rules.short_book == 0 and c.rules.bet == 0 and c.rules.gold == 0 and c.start_capital == 1000
+    assert all(settings.load(s.config).rules.own == 0 for s in strategies.accounts() if s.name != "Langfristig")
+    for wrong in ("long_term: 1.2", "after_bad_news: 0", "keep_until: 1.5", "max_winner: 0.5"):
+        bad = tmp_path / "x.yaml"
+        bad.write_text(wrong, encoding="utf-8")
+        with pytest.raises(ValueError, match="long_term"):
+            settings.load(bad)
+
+
+@pytest.fixture
+def today(market, signal, monkeypatch):
+    """Everything the daily run knows on one morning, with the ranking of the test market."""
+    score, ok, ivol = signal
+    t = 370
+    m = replace(market, days=market.days[:t + 1])
+    m.bench = market.bench.iloc[:t + 1]
+    x = SimpleNamespace(m=m, ok=ok[:t + 1], ivol=ivol, news=pd.DataFrame({"t": [t], "symbol": "", "n_tags": 1, "flags": 0, "title": ""}),
+                        feats={k: np.zeros((t + 1, 300), np.float32) for k in hold.FEATURES})
+    r = SimpleNamespace(slow=score, alpha=lambda vol, h: score, parts={"Nachrichten": np.tile(np.arange(300.0), (t + 1, 1))})
+    r.parts["Nachrichten"][:, :] = 5.0
+    order = np.argsort(np.argsort(-score[t]))
+    ranked = pd.DataFrame({"symbol": m.ids, "name": "Firma", "rank": order + 1, "pro": "gut", "contra": "schlecht", "f:up": 0.0, "f:down": 1.0, "f:reaction": 0.0})
+    recent = pd.DataFrame(columns=["symbol", "known_at", "title", "flags", "tone"])
+    monkeypatch.setattr(daily, "eur_usd", lambda: 1.0)
+    monkeypatch.setattr(daily, "history", lambda sym: None)
+    monkeypatch.setattr(hold, "GLOOMY", 0.0)
+    return SimpleNamespace(x=x, r=r, ranked=ranked, recent=recent, t=t, m=m, score=score[t],
+                           plan=lambda recent=recent: daily._orders(strategies.HOLD, x, r, t, ranked, recent, m.days[t], lambda text: None))
+
+
+def test_the_live_bot_sells_on_bad_news_and_quotes_the_headline(today, monkeypatch):
+    account = strategies.HOLD.account
+    info = today.plan()["market"]
+    first = paper.open_orders(account).set_index("symbol")
+    shares = first.drop(index=paper.LEVERED)
+    assert len(shares) == 15 and shares["value"].sum() == pytest.approx(700) and (shares["action"] == "Kaufen").all() and info["long"] == pytest.approx(0.7)
+    assert shares["reason"].str.startswith("Rang ").all()
+    # a week later: one share has lost its place, one of the middle and one of the best have been downgraded
+    liquid = np.flatnonzero(today.x.ok[today.t] & (today.m.adv[today.t] >= RULES.min_adv))
+    by_rank = liquid[np.argsort(-today.score[liquid])]
+    best, middle, poor = (int(by_rank[int(len(by_rank) * q)]) for q in (0.05, 0.35, 0.7))
+    ids = today.m.ids
+    held = {ids[j]: 50.0 for j in (best, middle, poor)}
+    title = "Big Bank cuts it to sell"
+    recent = pd.DataFrame({"symbol": [ids[middle]] * 2 + [ids[best]], "known_at": pd.Timestamp("2021-06-01", tz="UTC"), "n_tags": 1, "t": today.t, "ago": 0,
+                           "title": [title, "Sad story", "Other company"], "flags": [headlines.EVENT[DOWNGRADE], 0, headlines.EVENT[DOWNGRADE]], "tone": [0.1, -0.9, -0.9]})
+    today.x.news = recent
+    monkeypatch.setattr(paper, "load_state", lambda path, start=1000.0: paper.State(str(today.m.days[today.t - 1].date()), 1000.0, held))
+    today.plan(recent)
+    o = paper.open_orders(account).set_index("symbol")
+    assert ids[best] not in o.index or o.at[ids[best], "action"] != "Verkaufen"
+    assert o.at[ids[middle], "action"] == o.at[ids[poor], "action"] == "Verkaufen"
+    assert o.at[ids[middle], "reason"].startswith(f"Schlechte Nachricht: Analysten stufen die Aktie ab: „{title}“. Rang ")
+    assert "gefallen" in o.at[ids[poor], "reason"] and "Nachricht" not in o.at[ids[poor], "reason"]
+
+
+def test_the_live_bot_knows_how_old_a_headline_is(monkeypatch):
+    monkeypatch.setattr(headlines, "tones", lambda news: np.zeros(len(news)))
+    n = pd.DataFrame({"t": [50, 49, 41, 40, 50], "n_tags": [1, 1, 1, 1, 11], "symbol": list("abcde"), "known_at": pd.date_range("2026-01-05", periods=5, tz="UTC"),
+                      "title": "", "publisher": "", "source": "", "flags": 0, "date_only": False})
+    assert daily._recent_news(SimpleNamespace(news=n), 50).set_index("symbol")["ago"].to_dict() == {"a": 0, "b": 1, "c": 9}
+
+
+def test_the_live_bot_remembers_what_it_sold(today):
+    account, days = strategies.HOLD.account, today.m.days
+    top = [today.m.ids[j] for j in np.argsort(-np.where(today.x.ok[today.t] & (today.m.adv[today.t] >= RULES.min_adv), today.score, -np.inf))[:2]]
+    with paper.connect(account) as c:
+        c.executemany("INSERT INTO trades (symbol, side, opened, closed, invested) VALUES (?, 'kauf', '2020-02-03', ?, 50)",
+                      [(top[0], str(days[today.t - 100].date())), (top[1], str(days[today.t - 200].date())), ("fort", "2020-05-05")])
+    col = {s: i for i, s in enumerate(today.m.ids)}
+    sold = daily._last_sold(strategies.HOLD, days, col)
+    assert sold[col[top[0]]] == today.t - 100 and (sold > 0).sum() == 2
+    today.plan()
+    bought = set(paper.open_orders(account)["symbol"])
+    assert top[0] not in bought and top[1] in bought                                     # half a year of rest is over only for one of them
+
+
+def test_the_plan_of_the_live_bot_is_the_one_of_the_simulator(today):
+    plan = today.plan()
+    planner = simulator.Planner(today.m, daily.score_of(today.r), today.x.ok, today.x.ivol, settings.load(strategies.HOLD.config).rules,
+                                news=np.zeros(today.x.ok.shape, np.uint8))
+    p = planner(today.t, np.zeros(300), (0.0, 0.0))
+    part = paper.planned(strategies.HOLD.account, 1000.0)
+    assert {today.m.ids[j]: round(p.weights[j], 9) for j in np.flatnonzero(p.weights)} == {k: round(v, 9) for k, v in part.items() if k != paper.LEVERED}
+    assert plan["market"]["beta"] == pytest.approx(p.info["beta"])
+
+
+# -------------------------------------------------------------- look back ----
+
+def test_the_look_back_names_the_news_behind_a_sale(played, market, signal, monkeypatch):
+    slow, news, res = played
+    _, ok, ivol = signal
+    asked = []
+    monkeypatch.setattr(headlines, "of_the_past", lambda days, sales: asked.append(sales) or ["Titel"] * len(sales))
+    x = SimpleNamespace(m=market, ok=ok, ivol=ivol)
+    j, a, b = review.runs(res.weights)
+    done = b < len(res.weights)
+    fact = pd.DataFrame({"up": 0.0, "down": 0.0, "reaction": np.nan}, index=range(int(done.sum())))
+    text = review._bad_news(x, slow, START + b[done], j[done], fact, RULES, news)
+    told = np.array([bool(s) for s in text])
+    assert told.any() and not told.all() and len(asked[0]) == told.sum()
+    assert (news[START + b[done], j[done]][told] > 0).all() and all(s == "Schlechte Nachricht: Analysten stufen die Aktie ab: „Titel“" for s in np.array(text)[told])
+    assert not any(review._bad_news(x, slow, START + b[done], j[done], fact, Rules(), news))   # the other strategies sell for other reasons
+
+
+def test_what_happened_after_a_sale():
+    price = np.cumprod(np.full((200, 2), [1.01, 0.99]), axis=0)
+    index = np.cumprod(np.full(200, 1.001))
+    d = review._afterwards(price, index, np.ones((200, 2), bool), np.array([10, 20, 100, 30]), np.array([0, 1, 0, 1]), np.array([True, True, True, False]))
+    assert d["after"][:2].tolist() == pytest.approx([1.01 ** 120 - 1, 0.99 ** 120 - 1]) and d["after_index"][0] == pytest.approx(1.001 ** 120 - 1)
+    assert (d["after_guess"][:2] == 0.5).all() and d[2:].isna().all(axis=None)              # not over yet, or never sold

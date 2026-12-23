@@ -21,13 +21,12 @@ import pandas as pd
 import config
 from src import machine
 from src.data import calendar, names, refresh
-from src.explain import reasons
-from src.features import model_input, news_features, panel
-from src.features.text_encoder import EncodedStore
+from src.explain import headlines, reasons
+from src.features import model_input, panel
 from src.german import euro, percent
 from src.model import ranking, table
-from src.portfolio import builder, gold, settings, simulator, strategies
-from src.portfolio.backtest import score_of
+from src.portfolio import builder, gold, hold as longterm, settings, simulator, strategies
+from src.portfolio.backtest import READ, score_of
 from src.portfolio.strategies import Strategy
 from src.runtime import paper
 from src.runtime.paper import CORE, LEVERED
@@ -176,12 +175,9 @@ def _snapshot(x, r: ranking.Ranking, t: int) -> tuple[pd.DataFrame, pd.DataFrame
     return d.sort_values("rank").rename_axis("symbol").reset_index(), links
 
 
-def _recent_news(x, t: int, days: int = 10) -> pd.DataFrame:
-    n = x.news[(x.news["t"] > t - days) & (x.news["n_tags"] <= 10)]
-    store = EncodedStore()
-    pos = store.locate(n["key"].to_numpy())
-    tone = np.where(pos >= 0, news_features.headline_tone(n, store, pos), np.nan)
-    return (n.assign(tone=tone)[["symbol", "known_at", "title", "publisher", "source", "flags", "tone", "date_only"]]
+def _recent_news(x, t: int) -> pd.DataFrame:
+    n = x.news[(x.news["t"] > t - headlines.DAYS) & (x.news["n_tags"] <= headlines.MAX_TAGS)]
+    return (n.assign(tone=headlines.tones(n), ago=t - n["t"])[["symbol", "known_at", "title", "publisher", "source", "flags", "tone", "date_only", "n_tags", "ago"]]
             .sort_values("known_at", ascending=False).reset_index(drop=True))
 
 
@@ -215,23 +211,32 @@ def _each(which: Sequence[Strategy], job: Callable, log) -> tuple[list, list[Exc
     return done, failed
 
 
-def _why(rules: builder.Rules, x, score: np.ndarray, t: int, ranked: pd.DataFrame, vol: float) -> Callable:
-    """The reason for an order in one share: function of the symbol, the part of the account now and the wanted one."""
+def _why(rules: longterm.Rules, x, score: np.ndarray, t: int, ranked: pd.DataFrame, vol: float, bad: np.ndarray | None,
+         recent: pd.DataFrame) -> Callable:
+    """The reason for an order in one share: function of the symbol, the part of the account now and the wanted one.
+    `bad`: bad news per company, only for shares held for the long run. `recent`: the headlines of the last days."""
     c = ranked.set_index("symbol")
     col = {i: j for j, i in enumerate(x.m.ids)}
     liquid = x.ok[t] & (x.m.adv[t] >= rules.min_adv)
     gain, risk = builder.outlook(score[t], x.ivol[t], vol)
+    where = longterm.place(score[t], x.ok[t], liquid & np.isfinite(x.ivol[t]) & np.isfinite(score[t]))
 
     def why(sym: str, now: float, want: float) -> str:
         if sym not in c.index:
             return "wird nicht mehr gehandelt oder gehört nicht mehr zur Auswahl"
         r, j = c.loc[sym], col[sym]
         place = f"Rang {r['rank']} von {len(ranked)}"
+        if want and now > 0 and bad is not None:
+            return f"{longterm.why_resized(now, want, rules)} ({place})"
         if want:
             text = f"{place}: {r['pro'] if want > 0 else r['contra']}"
             return f"{reasons.bet(want, gain[j], risk[j])}. {text}" if rules.bet and want > 0 else text
         if now < 0:
             return f"gehört nicht mehr zu den schlechtesten ({place})"
+        if bad is not None and longterm.because_of_news(where[j], bad[j], rules):
+            title = headlines.behind(recent[recent["symbol"] == sym], int(bad[j]), sym, r["name"])
+            fact = r[[k for k in r.index if k.startswith("f:")]].rename(lambda k: k[2:])
+            return f"{reasons.bad_news(int(bad[j]), fact, title)}. {place}, nicht gut genug, um trotzdem zu bleiben"
         if rules.bet and liquid[j] and (score[t, liquid] > score[t, j]).sum() < rules.names * rules.leave:
             return f"{reasons.bet_ended(rules.bet * gain[j] / risk[j])} ({place})"
         return f"Rang auf {r['rank']} von {len(ranked)} gefallen"
@@ -252,7 +257,17 @@ def order_list(state: paper.State, want: dict[str, float], known: pd.Timestamp, 
     return out
 
 
-def _orders(s: Strategy, x, r: ranking.Ranking, t: int, ranked: pd.DataFrame, trade_day: pd.Timestamp, log) -> dict:
+def _last_sold(s: Strategy, days: pd.DatetimeIndex, col: dict[str, int]) -> np.ndarray:
+    """Row of the day on which each share was last sold, far in the past if never. See simulator.Planner."""
+    out = np.full(len(col), -10 ** 6)
+    done = paper.table("trades", s.account).dropna(subset=["closed"]).sort_values("closed")
+    for sym, day in zip(done["symbol"], done["closed"]):
+        if sym in col:
+            out[col[sym]] = days.searchsorted(pd.Timestamp(day))
+    return out
+
+
+def _orders(s: Strategy, x, r: ranking.Ranking, t: int, ranked: pd.DataFrame, recent: pd.DataFrame, trade_day: pd.Timestamp, log) -> dict:
     """Plan of one strategy: writes down its orders and returns what the dashboard shows about it."""
     c, m, score = settings.load(s.config), x.m, score_of(r)
     state = paper.load_state(s.account, c.start_capital)
@@ -267,7 +282,10 @@ def _orders(s: Strategy, x, r: ranking.Ranking, t: int, ranked: pd.DataFrame, tr
     index_hold = (state.positions.get(CORE, 0.0) / state.equity,
                   state.positions.get(LEVERED, 0.0) / state.equity * c.rules.lever)
     au = gold.prices(m.days) if c.rules.gold else None
-    planner = simulator.Planner(m, score, x.ok, x.ivol, c.rules, c.weekday, au)
+    bad = longterm.bad_news(headlines.events(x.news, m.ids, t + 1), x.feats, x.ok, r.parts["Nachrichten"], t) if c.rules.own else None
+    planner = simulator.Planner(m, score, x.ok, x.ivol, c.rules, c.weekday, au, bad)
+    if bad is not None:
+        planner.sold = _last_sold(s, m.days, col)
     p = planner(t, hold, index_hold)
     if p.status != "ok":
         raise RuntimeError("zu wenige handelbare Aktien, es fehlen Daten")
@@ -277,14 +295,14 @@ def _orders(s: Strategy, x, r: ranking.Ranking, t: int, ranked: pd.DataFrame, tr
     if au is not None:
         info["gold"] = planner.in_gold(t, state.positions.get(gold.SYMBOL, 0.0) / state.equity)
         want[gold.SYMBOL] = info["gold"] * state.equity
-    why, fx = _why(c.rules, x, score, t, ranked, info["index_vol"]), eur_usd()
+    why, fx = _why(c.rules, x, score, t, ranked, info["index_vol"], None if bad is None else bad[t], recent), eur_usd()
 
     def reason(sym: str, now: float, new: float) -> str:
         if sym == gold.SYMBOL and au is not None:
             return gold.why(au["ac"], now / state.equity, new / state.equity, c.rules)
         if sym in LABEL:
             return f"bringt das Marktrisiko des Kontos auf das {info['beta']:.2f}-Fache des S&P 500".replace(".", ",")
-        return why(sym, now, new / state.equity)
+        return why(sym, now / state.equity, new / state.equity)
 
     trading = bool(planner.trade[t]) or not state.positions
     orders = order_list(state, want, known, fx, reason) if trading else []
@@ -299,17 +317,18 @@ def _orders(s: Strategy, x, r: ranking.Ranking, t: int, ranked: pd.DataFrame, tr
 
 def decide(which: Sequence[Strategy], log=print, warnings: list[str] | None = None) -> tuple[list[tuple[Strategy, dict]], list[Exception]]:
     """Rank all companies once, then write down the orders of every strategy in `which` for the next opening auction."""
-    x = model_input.build(read={f for group in ranking.PRIOR.values() for f in group} | set(reasons.FACTS))
+    x = model_input.build(read=READ)
     t = len(x.m.days) - 1
     _bridge_gaps(x, t, log)
     r = ranking.rank_companies(table.make_table(x), x.y, x.ok, x.m.days)
     ranked, links = _snapshot(x, r, t)
+    recent = _recent_news(x, t)
     trade_day = calendar.next_open()
     LIVE.mkdir(parents=True, exist_ok=True)
     (LIVE / "history").mkdir(exist_ok=True)
 
     def job(s: Strategy) -> tuple[Strategy, dict]:
-        plan = _orders(s, x, r, t, ranked, trade_day, log) | {"warnings": warnings or []}
+        plan = _orders(s, x, r, t, ranked, recent, trade_day, log) | {"warnings": warnings or []}
         db.save_text(json.dumps(plan, ensure_ascii=False, indent=1), LIVE / s.plan)
         return s, plan
 
@@ -319,7 +338,7 @@ def decide(which: Sequence[Strategy], log=print, warnings: list[str] | None = No
         ranked[s.share] = ranked["symbol"].map(part).fillna(0.0)
     db.save(ranked, LIVE / "ranking.parquet")
     db.save(links, LIVE / "links.parquet")
-    db.save(_recent_news(x, t), LIVE / "news.parquet")
+    db.save(recent, LIVE / "news.parquet")
     db.save(ranked[["symbol", "score", "slow", "fast", *(s.share for s in strategies.accounts())]],
             LIVE / "history" / f"{trade_day.date()}.parquet")
     db.save(r.weights, LIVE / "trust.parquet")

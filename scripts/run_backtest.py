@@ -45,7 +45,7 @@ def main() -> None:
     warnings.filterwarnings("ignore")
     machine.stay_in_background()
     t = time.time()
-    x = model_input.build(until=a.until, verbose=True)
+    x = model_input.build(until=a.until, verbose=True, read=backtest.READ)
     tab = make_table(x)
     full = ranking.rank_companies(tab, x.y, x.ok, x.m.days)
     plain = ranking.rank_companies(tab, x.y, x.ok, x.m.days, without=backtest.NEWS_SIGNALS)

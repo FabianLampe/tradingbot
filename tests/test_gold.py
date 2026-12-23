@@ -144,7 +144,7 @@ def test_the_live_bot_orders_gold_and_says_why(market, signal, metal, monkeypatc
     monkeypatch.setattr(gold, "prices", lambda days: known.reindex(days))
     monkeypatch.setattr(daily, "eur_usd", lambda: 1.0)
     monkeypatch.setattr(daily, "history", lambda sym: None)
-    plan = lambda who: daily._orders(who, x, r, t, ranked, m.days[t], lambda text: None)
+    plan = lambda who: daily._orders(who, x, r, t, ranked, pd.DataFrame({"symbol": []}), m.days[t], lambda text: None)
     info = plan(s)["market"]
     o = paper.open_orders(s.account).set_index("symbol")
     assert o.at["GLD", "action"] == "Kaufen" and o.at["GLD", "value"] == pytest.approx(1000 * info["gold"]) and 0.2 < info["gold"] < 1.5

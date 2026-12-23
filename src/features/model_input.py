@@ -23,7 +23,7 @@ PEERS = ("res_1", "res_5", "res_21", "res_mom_12_1", "ear_fresh", "tone_5", "ton
 
 
 class Compact(UserDict):
-    """The features of the daily run in a sixth of the memory. Only those in `read` are kept, and of these only
+    """The features the bot looks at in a sixth of the memory. Only those in `read` are kept, and of these only
     the values of tradable companies and of the last day: nothing else is looked at before the next opening.
     Reading a feature gives the full table again, with gaps. `whole`: kept without gaps until release()."""
 
@@ -68,7 +68,7 @@ class Inputs:
 
 
 def build(until=None, verbose: bool = False, horizons=HORIZONS, read: Container[str] | None = None) -> Inputs:
-    """`read`: the features the daily run looks at. They are kept as `Compact`: the same numbers in less memory."""
+    """`read`: the features the bot looks at. They are kept as `Compact`: the same numbers in less memory."""
     clock = time.time()
 
     def log(msg: str) -> None:

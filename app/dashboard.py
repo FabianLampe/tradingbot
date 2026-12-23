@@ -22,6 +22,7 @@ from app import charts  # noqa: E402
 from src.data import names  # noqa: E402
 from src.explain import losses  # noqa: E402
 from src.explain.reasons import WHAT  # noqa: E402
+from src.explain.review import LATER  # noqa: E402
 from src.features.text_rules import LABELS_DE, PATTERNS  # noqa: E402
 from src.german import euro, number, percent  # noqa: E402
 from src.model.ranking import FAST  # noqa: E402
@@ -37,10 +38,21 @@ DAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "S
 TICKER = {CORE: "ETF 1×", LEVERED: "ETF 3×", gold.SYMBOL: gold.NAME}
 NOTE = {2: "▲▲ klar gut", 1: "▲ eher gut", 0: "● neutral", -1: "▼ eher schlecht", -2: "▼▼ klar schlecht"}
 SHORT = "Leerverkäufe"
+BAD_NEWS = "wegen schlechter Nachrichten"
 IDEA = {strategies.BOT.name: "Viele kleine Positionen, Käufe und Leerverkäufe",
         strategies.RISK.name: "Wenige große Einsätze, bis zu alles in einer Aktie",
-        strategies.GOLD.name: "Wie der Bot, dazu mehr Marktrisiko und Gold"}
-COLOR = {strategies.BOT.name: "blue", strategies.RISK.name: "orange", strategies.GOLD.name: "gold", strategies.SONNET.name: "aqua",
+        strategies.GOLD.name: "Wie der Bot, dazu mehr Marktrisiko und Gold",
+        strategies.HOLD.name: "Aktien über Monate halten, bei schlechten Nachrichten verkaufen"}
+WITH = {strategies.BOT.name: "mit dem Bot", strategies.RISK.name: "mit vollem Risiko", strategies.GOLD.name: "mit dem Bot und Gold",
+        strategies.HOLD.name: "mit langfristigen Aktien"}
+# what was new to the untouched year, besides the ranking
+NEW = {strategies.RISK.name: "war nur die Regel für die Einsätze", strategies.GOLD.name: "waren nur das höhere Marktrisiko und das Gold",
+       strategies.HOLD.name: "waren nur die Regeln zum Halten und Verkaufen"}
+# what was corrected after that year had been calculated for the first time
+AFTERWARDS = {strategies.BOT.name: "wurden fünf Fehler in den Daten berichtigt",
+              strategies.HOLD.name: "wurden Schlagzeilen über andere Firmen aussortiert"}
+COLOR = {strategies.BOT.name: "blue", strategies.RISK.name: "orange", strategies.GOLD.name: "gold", strategies.HOLD.name: "plum",
+         strategies.SONNET.name: "aqua",
          "S&P 500": "grey"}                        # the same on every page
 ALL_IN = "Immer alles in die beste Aktie"          # variant of the backtest
 EVERY = "2015 bis 2025"                            # all years in which the rules were developed
@@ -108,6 +120,11 @@ def tone_label(v: float) -> str:
     return "▲ gut" if v > 0.3 else "▼ schlecht" if v < -0.3 else "● neutral"
 
 
+def news_label(points: float) -> str:
+    """Verdict of the ranking on the news about a company, with the limits of reasons.explain."""
+    return "–" if not np.isfinite(points) else "▲ gut" if points > 0.15 else "▼ schlecht" if points < -0.15 else "● neutral"
+
+
 def start_equity(a: pd.DataFrame) -> float:
     return float(a["equity"].iloc[0] / (1 + a["ret"].iloc[0]))
 
@@ -115,6 +132,12 @@ def start_equity(a: pd.DataFrame) -> float:
 def need_plan() -> None:
     st.info("Noch kein Plan vorhanden. Starte einmal den Morgenlauf: `python scripts/run_premarket.py`")
     st.stop()
+
+
+def fit(*columns: tuple[pd.Series, int], most: int = 7) -> int:
+    """The row height at which these texts can be read, given the width of each column in pixels. A click shows what is still cut."""
+    need = [np.ceil(t.dropna().str.len().max() * 7.4 / width) for t, width in columns if t.notna().any()]
+    return 20 * int(np.clip(max(need, default=0), 3, most)) + 8
 
 
 def table_view(d: pd.DataFrame, title: str = "Zahlen als Tabelle") -> None:
@@ -181,6 +204,11 @@ def page_today() -> None:
         top = max(part, key=part.get, default=None)
         c[4].metric("Größter Einsatz", top or "–", f"{percent(part[top], False, 0)} des Kontos" if top else None,
                     delta_color="off", delta_arrow="off")
+    elif rules.own:
+        held = paper.table("trades", who.account)
+        held = held[held["closed"].isna() & ~held["symbol"].isin(TICKER)]
+        age = (pd.Timestamp(d["trade_day"]) - pd.to_datetime(held["opened"])).dt.days.mean()
+        c[4].metric("Im Schnitt gehalten", f"{number(age)} Tag{'' if round(age) == 1 else 'e'}" if len(held) else "–", help="So lange liegen die Aktien schon im Depot.")
     else:
         c[4].metric("Leerverkaufte Aktien", percent(m["short"], False, 0))
     if rules.gold:
@@ -220,7 +248,7 @@ def page_today() -> None:
         st.subheader(f"{title}: {len(g)}")
         cols = ["symbol", "name", "action", "euro", "shares", "reason"] + ([] if title.startswith("Index") else ["ki"])
         st.dataframe(
-            g[cols], hide_index=True, row_height=88 if rules.bet and title == "Kaufen" else 66, height="content", placeholder="–",
+            g[cols], hide_index=True, row_height=fit((g["reason"], 460)), height="content", placeholder="–",
             column_config={
                 "symbol": st.column_config.TextColumn("Kürzel", width=70), "name": st.column_config.TextColumn("Firma", width=140),
                 "action": st.column_config.TextColumn("Was tun", width=110),
@@ -260,7 +288,8 @@ def holdings(who: Strategy) -> None:
         "symbol": TICKER.get(x, x), "name": company_names().get(x, x),
         "side": "Kauf" if v > 0 else "Leer", "value": abs(v), "share": abs(v) / s.equity,
         "pnl": now["pnl"].get(x, np.nan), "ret": now["pnl"].get(x, np.nan) / now["invested"].get(x, np.nan),
-        "opened": now["opened"].get(x), "rank": info["rank"].get(x) if len(info) else None}
+        "opened": now["opened"].get(x), "rank": info["rank"].get(x) if len(info) else None,
+        "news": news_label(info["g:Nachrichten"].get(x, np.nan)) if len(info) else None}
         for x, v in s.positions.items()]).sort_values("value", ascending=False)
     rows = rows.assign(opened=pd.to_datetime(rows["opened"]), pnl=rows["pnl"].round(2) + 0.0, ret=rows["ret"].round(4) + 0.0)
     st.subheader(f"{len(rows)} Positionen")
@@ -269,7 +298,9 @@ def holdings(who: Strategy) -> None:
         "share": st.column_config.NumberColumn("Anteil", format="percent"),
         "pnl": st.column_config.NumberColumn("Ergebnis", format="euro"),
         "ret": st.column_config.NumberColumn("Ergebnis in %", format="percent"),
-        "opened": st.column_config.DateColumn("Seit", format="DD.MM.YYYY"), "rank": st.column_config.NumberColumn("Rang heute")})
+        "opened": st.column_config.DateColumn("Seit", format="DD.MM.YYYY"), "rank": st.column_config.NumberColumn("Rang heute"),
+        "news": st.column_config.TextColumn("Nachrichten", help="So bewertet die Rangliste heute die Nachrichten über die Firma: Analysten, Ton der "
+                                                                  "Schlagzeilen, Käufe von Insidern und die gelernte Wirkung ähnlicher Meldungen.")})
     closed = t[t["closed"].notna()].sort_values("closed", ascending=False)
     if len(closed):
         won = (closed["pnl"] > 0).mean()
@@ -277,13 +308,18 @@ def holdings(who: Strategy) -> None:
         closed = closed.assign(symbol=[TICKER.get(x, x) for x in closed["symbol"]], pnl=closed["pnl"].round(2) + 0.0,
                                side=closed["side"].str.capitalize(),
                                opened=pd.to_datetime(closed["opened"]), closed=pd.to_datetime(closed["closed"]))
-        st.dataframe(closed[["symbol", "side", "opened", "closed", "invested", "pnl", "reason"]], hide_index=True, row_height=66,
+        o = paper.table("orders", db)
+        o = o[o["status"] == "ausgeführt"].drop_duplicates(["symbol", "trade_day"], keep="last").set_index(["symbol", "trade_day"])["reason"]
+        closed["exit"] = [o.get(k) for k in zip(t.loc[closed.index, "symbol"], t.loc[closed.index, "closed"])]
+        st.dataframe(closed[["symbol", "side", "opened", "closed", "invested", "pnl", "reason", "exit"]], hide_index=True, placeholder="–",
+                     row_height=fit((closed["reason"], 300), (closed["exit"], 300)),
                      column_config={"symbol": "Kürzel", "side": "Richtung",
                                     "opened": st.column_config.DateColumn("Von", format="DD.MM.YYYY"),
                                     "closed": st.column_config.DateColumn("Bis", format="DD.MM.YYYY"),
                                     "invested": st.column_config.NumberColumn("Einsatz", format="euro"),
                                     "pnl": st.column_config.NumberColumn("Ergebnis", format="euro"),
-                                    "reason": st.column_config.TextColumn("Grund für den Einstieg", width=460)})
+                                    "reason": st.column_config.TextColumn("Grund für den Einstieg", width=300),
+                                    "exit": st.column_config.TextColumn("Grund für den Ausstieg", width=300)})
 
 
 def pick_company(ranked: pd.DataFrame, key: str) -> str:
@@ -438,6 +474,15 @@ def page_links() -> None:
         columns={"a": "Aktie", "b": "verbunden mit", "weight": "Stärke"}).reset_index(drop=True), "Verbindungen als Tabelle")
 
 
+def corrected(who: Strategy) -> str:
+    """What the untouched year looks like after the errors found since then."""
+    v = (result(who, "summary.json") or {}).get("variants", {})
+    year = next((x for k, x in v.items() if k.startswith("Unberührt")), None)
+    if who.name not in AFTERWARDS or year is None:
+        return ""
+    return f" Danach {AFTERWARDS[who.name]}. Damit kommen dieselben Regeln auf **{percent(year[who.name]['cagr'])}**."
+
+
 def few_shares(who) -> str:
     """On how few purchases the result since UNSEEN_FROM rests."""
     d, g = result(who, "daily.parquet"), result(who, "gains.parquet")
@@ -479,17 +524,15 @@ def page_result() -> None:
         dev, look = s["variants"]["Entwicklung 2015-2025"], who.first_look
         st.markdown(
             f"**Ehrlich gelesen:** Im einzigen Jahr, das für die Entwicklung tabu war, machte {'der Bot' if who.name == 'Bot' else '„' + who.name + '“'} "
-            f"beim einmaligen Schlusstest **{percent(look[who.name])}**, der S&P 500 **{percent(look['S&P 500'])}**. Von 2015 bis 2025 waren es "
+            f"beim einmaligen Schlusstest **{percent(look[who.name])}**, der S&P 500 **{percent(look['S&P 500'])}**.{corrected(who)} Von 2015 bis 2025 waren es "
             f"{percent(dev[who.name]['cagr'])} gegen {percent(dev['S&P 500']['cagr'])} im Jahr. An diesen Jahren wurden die Regeln aber "
             "entwickelt, die Zahl ist also geschönt.")
         z, z_dev = s["luck"][unseen], s["luck"]["Entwicklung 2015-2025"]
-        st.caption((f"Nach dem Schlusstest wurden fünf Fehler in den Daten berichtigt, dieselben Regeln kommen damit im letzten Jahr auf "
-                    f"{percent(s['variants'][unseen][who.name]['cagr'])}. " if who.name == strategies.BOT.name else
-                    "Die Rangliste war in diesem Jahr vorher schon mit dem normalen Bot geprüft worden, neu "
-                    + ("war nur die Regel für die Einsätze. " if who.name == strategies.RISK.name else "waren nur das höhere Marktrisiko und das Gold. "))
+        st.caption(("Die Rangliste war in diesem Jahr vorher schon mit dem normalen Bot geprüft worden, neu " + NEW[who.name] + ". "
+                    if who.name in NEW else "")
                    + f"Wie viel Zufall ist, zeigen 20 Wiederholungen mit kaum merklich anderen Punktzahlen: "
                    f"{percent(z['low'])} bis {percent(z['high'])} im letzten Jahr, {percent(z_dev['low'])} bis {percent(z_dev['high'])} "
-                   "pro Jahr von 2015 bis 2025." + (few_shares(who) if who.name == strategies.RISK.name else ""))
+                   "pro Jahr von 2015 bis 2025." + (few_shares(who) if who.name in (strategies.RISK.name, strategies.HOLD.name) else ""))
     both = pd.DataFrame({x.name: q[x.name] for x in strategies.ALL if (q := result(x, "returns.parquet")) is not None}
                         | {"S&P 500": r["S&P 500"]}).fillna(0)
     style = {x: (COLOR[x], 2) for x in ("S&P 500", *(c for c in both.columns if c != "S&P 500"))}
@@ -570,10 +613,34 @@ def compare(value: pd.DataFrame, growth: pd.DataFrame, level: str) -> None:
         **{c: st.column_config.TextColumn(alignment="right", width=130) for c in list(rows[0])[1:]}})
 
 
+def right_moment(sold: pd.DataFrame) -> None:
+    """Did the sales pay? What the shares did in the half year after them, compared with the index."""
+    known = sold[sold["after"].notna()]
+    if known.empty:
+        return
+    st.subheader("War der Verkauf im richtigen Moment?")
+    rows = []
+    for name, d in ((BAD_NEWS, known[known["bad_news"]]), ("weil die Aktie insgesamt nicht mehr überzeugte", known[~known["bad_news"]])):
+        if d.empty:
+            continue
+        right = (d["after"] < d["after_index"]).mean()
+        rows.append({"Verkauft": name, "Anzahl": number(len(d)), "Aktie im halben Jahr danach": percent(d["after"].mean()),
+                     "S&P 500 im halben Jahr danach": percent(d["after_index"].mean()), "Verkauf war richtig": percent(right, False, 0),
+                     "zufällig": percent(d["after_guess"].mean(), False, 0)})
+    st.markdown("Richtig war ein Verkauf, wenn die Aktie danach schlechter lief als der S&P 500. Entscheidend ist, ob das öfter "
+                "vorkam als bei zufällig gewählten Aktien.")
+    st.dataframe(pd.DataFrame(rows), hide_index=True, height="content", column_config={
+        "Verkauft": st.column_config.TextColumn(width=300), "Anzahl": st.column_config.TextColumn(alignment="right", width=70),
+        **{x: st.column_config.TextColumn(alignment="right", width=150) for x in ("Aktie im halben Jahr danach", "S&P 500 im halben Jahr danach", "Verkauf war richtig")},
+        "zufällig": st.column_config.TextColumn(alignment="right", width=80, help="So oft liefen zufällig gewählte Aktien in derselben Zeit schlechter als der S&P 500")})
+    st.caption(f"Ein halbes Jahr sind hier {LATER} Börsentage. Verkäufe, die noch nicht so lange her sind, fehlen.")
+
+
 def page_review() -> None:
     who = chosen()
     bold = who.name == strategies.RISK.name
-    st.title(f"Dein Gewinn {'mit vollem Risiko' if bold else 'mit dem Bot und Gold' if who.name == strategies.GOLD.name else 'mit dem Bot'} seit 2015")
+    longterm = settings.load(who.config).rules.own > 0
+    st.title(f"Dein Gewinn {WITH[who.name]} seit 2015")
     t, r, daily, held, gains = (result(who, f"{x}.parquet") for x in ("trades", "returns", "daily", "portfolio", "gains"))
     f = load(OUT / "forecast.parquet")
     if any(x is None for x in (t, f, r, daily, held, gains)):
@@ -583,9 +650,9 @@ def page_review() -> None:
             "New Yorker Zeit öffentlich war. Entwickelt wurde er aber an den Jahren 2015 bis 2025, das Ergebnis ist also geschönt.")
     if who.first_look:
         text += (f" Im einzigen Jahr, das {'er' if who.name == strategies.BOT.name else 'diese Regel'} nicht kannte, machte er **{percent(who.first_look[who.name])}**, "
-                 f"der S&P 500 **{percent(who.first_look['S&P 500'])}**.")
+                 f"der S&P 500 **{percent(who.first_look['S&P 500'])}**.{corrected(who)}")
         z = next((v for k, v in (result(who, "summary.json") or {}).get("luck", {}).items() if k.startswith("Unberührt")), None)
-        if bold and z:
+        if z and z["high"] - z["low"] > 0.1:
             text += (f" Darin steckt viel Glück: Mit kaum merklich anderen Punktzahlen wären es {percent(z['low'], False, 0)} bis "
                      f"{percent(z['high'], False, 0)} gewesen.")
     st.markdown(text)
@@ -609,6 +676,7 @@ def page_review() -> None:
     begin = float(whole[whole.index < a].iloc[-1]) if a > first else 0.0
     t = t.join(gains.groupby(["symbol", "opened"])["gain"].sum().rename("euro"), on=["symbol", "opened"])
     orders = sum(int(((t[x] >= a) & (t[x] < b)).sum()) for x in ("opened", "closed"))
+    sold = t[(t["closed"] >= a) & (t["closed"] < b)]
     t = t[(t["opened"] >= a) & (t["opened"] < b)]
     cut = lambda d: d[(d.index >= a) & (d.index < b)]
     daily, paid, own, flow, ret, puts = cut(daily), cut(paid), cut(own), cut(flow), cut(pd.DataFrame(ret)), cut(pd.DataFrame(puts))
@@ -677,7 +745,9 @@ def page_review() -> None:
         "opened": st.column_config.DateColumn("Seit", format="DD.MM.YYYY", width=85),
         "move": st.column_config.NumberColumn("Kurs seitdem", format="percent", width=95),
         "why": st.column_config.TextColumn("Warum", width=360 if shorts else 410)})
-    st.caption("Der Bot passt die Größe jeder Position täglich an. Deshalb kann ihr Gewinn in Euro vom Kursverlauf abweichen.")
+    st.caption("Eine Aktie bleibt liegen, bis sie verkauft wird. Ihre Größe ändert sich nur, wenn sie zu groß wird, wenn der Aktienteil zu weit "
+               "von seinem Ziel abweicht oder wenn du einzahlst." if longterm else
+               "Der Bot passt die Größe jeder Position täglich an. Deshalb kann ihr Gewinn in Euro vom Kursverlauf abweichen.")
 
     if span == EVERY:
         st.subheader("Jahr für Jahr")
@@ -721,10 +791,13 @@ def page_review() -> None:
     st.subheader("Wie oft der Bot richtig lag")
     k = st.columns(4)
     big = long[long["most"] >= 0.5]
-    what = (("Käufe", long), (SHORT, short)) if shorts else (("Käufe", long), ("Einsätze ab der Hälfte des Kontos", big))
+    what = (("Käufe", long), (SHORT, short) if shorts else ("Verkäufe wegen Nachrichten", sold[sold["bad_news"]]) if longterm
+            else ("Einsätze ab der Hälfte des Kontos", big))
     for c, (name, d) in zip(k, what):
         c.metric(name, number(len(d)), f"{percent((d['gain'] > 0).mean(), False, 0)} mit Gewinn" if len(d) else None, **grey)
-    k[2].metric("Haltedauer", f"{number(t['days'].median())} Tage" if len(t) else "–", help="Börsentage, in der Mitte aller Positionen")
+    k[2].metric("Haltedauer", f"{number(t['days'].median())} Tage" if len(t) else "–",
+                f"{percent((t['days'] > 252).mean(), False, 0)} länger als ein Jahr" if longterm and len(t) else None, **grey,
+                help="Börsentage, in der Mitte aller Positionen")
     text = ("In steigenden Märkten gewinnt fast jede Aktie, gerechter ist deshalb der Vergleich mit dem S&P 500 in derselben Zeit. "
             f"**{percent(long['right'].mean(), False, 0)}** der Käufe liefen besser als der Index (zufällig gewählte Aktien: "
             f"{percent(long['guess'].mean(), False, 0)})") if len(long) else ""
@@ -735,6 +808,8 @@ def page_review() -> None:
         text += (f". Bei den {number(len(big))} größten Einsätzen, mindestens der Hälfte des Kontos, waren es "
                  f"**{percent(big['right'].mean(), False, 0)}** (zufällig: {percent(big['guess'].mean(), False, 0)})")
     st.markdown(text + "." if text else "In diesem Zeitraum wurde nichts Neues gekauft.")
+    if longterm:
+        right_moment(sold)
 
     st.subheader("Woran er es festgemacht hat")
     points = [x for x in t.columns if x.startswith("g:")]
@@ -762,9 +837,11 @@ def page_review() -> None:
     c = st.columns([2, 1, 1])
     sym = c[0].selectbox("Aktie", ["", *label.index], format_func=lambda x: label.get(x, "alle"))
     side = c[1].selectbox("Richtung", ["alle", "Käufe", SHORT]) if shorts else \
+        c[1].selectbox("Verkauft", ["alle", BAD_NEWS, "aus anderen Gründen", "noch nicht"]) if longterm else \
         c[1].selectbox("Einsatz", ["alle", "ab der Hälfte des Kontos"])
     main = c[2].selectbox("Hauptgrund", ["alle", *WHAT])
-    d = {"Käufe": long, SHORT: short, "ab der Hälfte des Kontos": big}.get(side, t)
+    d = {"Käufe": long, SHORT: short, "ab der Hälfte des Kontos": big, BAD_NEWS: t[t["bad_news"]], "noch nicht": t[t["closed"].isna()],
+         "aus anderen Gründen": t[t["closed"].notna() & ~t["bad_news"]]}.get(side, t)
     d = d[(d["symbol"] == sym) if sym else (d["main"] == main) if main != "alle" else slice(None)]
     if sym:
         q = history(sym)
@@ -777,14 +854,15 @@ def page_review() -> None:
     show = pd.DataFrame({"share": d["symbol"] + " – " + d["name"], "side": np.where(d["long"], "Kauf", "Leer"), "most": d["most"], "opened": d["opened"],
                          "why": d["why"], "closed": d["closed"], "why_closed": d["why_closed"], "forecast": d["forecast"].astype(float),
                          "move": d["move"], "gain": d["euro"].round(2) + 0.0}).drop(columns=["most"] if shorts else ["side", "forecast"])
+    wide = {"why": 250, "why_closed": 287} if longterm else {"why": 240 if shorts else 312, "why_closed": 225}
     st.dataframe(show, hide_index=True, height=620, row_height=106 if shorts else 126, placeholder="hält noch", column_config={
         "share": st.column_config.TextColumn("Aktie", width=110), "side": st.column_config.TextColumn("Art", width=50),
         "most": st.column_config.NumberColumn("Einsatz", format="percent", width=62, help="So viel vom Konto steckte höchstens in der Aktie. "
                                               "Über 100 % sind möglich, wenn sie schneller stieg als das Konto."),
         "opened": st.column_config.DateColumn("Von", format="DD.MM.YYYY", width=82),
-        "why": st.column_config.TextColumn("Warum eingestiegen", width=240 if shorts else 312),
+        "why": st.column_config.TextColumn("Warum eingestiegen", width=wide["why"]),
         "closed": st.column_config.DateColumn("Bis", format="DD.MM.YYYY", width=82),
-        "why_closed": st.column_config.TextColumn("Warum ausgestiegen", width=225),
+        "why_closed": st.column_config.TextColumn("Warum ausgestiegen", width=wide["why_closed"]),
         "forecast": st.column_config.NumberColumn("Prognose", format="percent", width=72,
                                                   help="Erwartete Kursentwicklung in 40 Börsentagen, verglichen mit ähnlichen Aktien"),
         "move": st.column_config.NumberColumn("Kurs", format="percent", width=65, help="Kursänderung, solange der Bot die Aktie hielt"),
@@ -928,10 +1006,10 @@ def page_losses() -> None:
     side = st.radio("Anzeigen", ["alle", "Käufe", SHORT], horizontal=True) if bad["long"].nunique() == 2 else "alle"
     d = bad[bad["long"] == (side == "Käufe")] if side != "alle" else bad
     d = d.head(50)
-    lines = max(int(np.ceil(d["why"].str.len().max() / 38)), 3)
     st.dataframe(pd.DataFrame({
         "share": d["symbol"] + " – " + d["name"], "side": np.where(d["long"], "Kauf", "Leer"), "euro": d["euro"].round(2), "move": d["move"],
-        "opened": d["opened"], "closed": d["closed"], "why": d["why"], "why_closed": d["why_closed"]}), hide_index=True, row_height=20 * lines + 8,
+        "opened": d["opened"], "closed": d["closed"], "why": d["why"], "why_closed": d["why_closed"]}), hide_index=True,
+        row_height=fit((d["why"], 270), (d["why_closed"], 250)),
         height=620 if len(d) > 5 else "content", placeholder="hält noch", column_config={
             "share": st.column_config.TextColumn("Aktie", width=130), "side": st.column_config.TextColumn("Art", width=50),
             "euro": st.column_config.NumberColumn("Verlust", format="euro", width=80),

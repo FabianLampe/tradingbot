@@ -1,8 +1,9 @@
-"""Three ways to bet on the same ranking, each with its own rules, paper account and backtest.
+"""Four ways to bet on the same ranking, each with its own rules, paper account and backtest.
 
   Bot             many small positions, long and short        config/bot.yaml
   Volles Risiko   few big bets, up to all money in one share  config/risiko.yaml
   Bot mit Gold    like Bot, more market risk, gold on credit  config/gold.yaml
+  Langfristig     shares for months, sold on bad news         config/langfristig.yaml
 
 And a guest for comparison, whose orders are written by the language model Claude Sonnet (src/runtime/guest.py):
 
@@ -40,7 +41,12 @@ RISK = Strategy("Volles Risiko", config.CONFIG_DIR / "risiko.yaml", config.JOURN
                 {"Volles Risiko": 0.2111, "S&P 500": 0.0933})
 GOLD = Strategy("Bot mit Gold", config.CONFIG_DIR / "gold.yaml", config.JOURNAL_DIR / "paper_gold.sqlite", "today_gold.json",
                 "weight_gold", "gold", {"Bot mit Gold": 0.1428, "S&P 500": 0.0929})
-ALL = (BOT, RISK, GOLD)
+HOLD = Strategy("Langfristig", config.CONFIG_DIR / "langfristig.yaml", config.JOURNAL_DIR / "paper_langfristig.sqlite",
+                "today_langfristig.json", "weight_langfristig", "langfristig",
+                # 22 Dec 2026, output in data/results_schlusstest_langfristig_2026-12-22. Afterwards headlines about another
+                # company were sorted out, the numbers in the rules stayed the same.
+                {"Langfristig": 0.2100, "S&P 500": 0.0929})
+ALL = (BOT, RISK, GOLD, HOLD)
 SONNET = Strategy("Sonnet", config.CONFIG_DIR / "sonnet.yaml", config.JOURNAL_DIR / "paper_sonnet.sqlite", "today_sonnet.json",
                   "weight_sonnet", "sonnet")
 GUESTS = (SONNET,)                  # booked every evening like the others, but the bot never plans for them
