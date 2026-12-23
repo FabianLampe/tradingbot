@@ -11,6 +11,7 @@ Stand: 22. Dezember 2026. Alle Zahlen enthalten Handelskosten und Zinsen, aber k
 - **Der größte Teil des Gewinns stammt aus dem Index mit Hebel**, nicht aus der Auswahl einzelner Aktien.
 - **Große Einsätze machten es von 2015 bis 2025 nicht besser, nur riskanter.** Die zweite Strategie „Volles Risiko“ darf alles in eine einzige Aktie stecken: 14,6 % pro Jahr, im schlimmsten Fall −36 %. Ihr gutes letztes Jahr (+21,1 %) hing an drei Aktien.
 - **Die dritte Strategie „Bot mit Gold“ hat in der Rückrechnung am meisten verdient**: 18,5 % pro Jahr, im schlimmsten Fall −31 %. Dafür nimmt sie mehr Kredit auf. Der Vorteil durch das Gold stammt fast nur aus dem Jahr 2025.
+- **Die vierte Strategie „Langfristig“ hält 15 Aktien über Monate und verkauft sie bei schlechten Nachrichten**: 15,4 % pro Jahr, im schlimmsten Fall −34 %. Der Verkauf bei schlechten Nachrichten hat in der Rückrechnung nicht geholfen, ohne ihn wäre es eher etwas mehr gewesen.
 - **Am meisten Geld kosten die Zinsen für den Hebel und die Leerverkäufe.** Die großen Einbrüche kommen aber vom Index mit Hebel, und die Leerverkäufe machen sie kleiner (siehe „Wo Geld verloren geht“).
 - **Das Sprachmodell Sonnet handelte zum Vergleich mit und war nicht besser.** In sieben Wochen verlor es 11,4 %, der Bot 9,9 %, der S&P 500 3,4 %.
 - **Was den Bot verbessern könnte**, steht mit Zahlen im Abschnitt „Vorschläge“. Die ersten beiden laufen als „Bot mit Gold“ in einem eigenen Übungskonto mit, am Bot selbst ist nichts geändert.
@@ -152,6 +153,43 @@ Die Regeln standen fest, bevor das letzte Jahr gerechnet wurde (Ausgabe in `data
 
 Auch dieses Konto startet am 23. Dezember 2026 mit 1.000 €.
 
+## Vierte Strategie: Langfristig
+
+Sie kauft die 15 besten Aktien der Rangliste und lässt sie liegen. Sie machen zusammen 70 % des Kontos aus, sind voll bezahlt, und Leerverkäufe gibt es nicht. Das übrige Geld steckt im Index mit Hebel, nach derselben Regel wie beim Bot. Verkauft wird eine Aktie aus zwei Gründen:
+
+- **Sie fällt in die schlechtere Hälfte der Rangliste.**
+- **Es gibt eine schlechte Nachricht, und sie gehört nicht mehr zu den besten 20 %.** Als schlechte Nachricht zählt: Analysten stufen die Aktie ab, die Firma senkt ihre Prognose, der Kurs fällt nach den Quartalszahlen um mehr als 10 % gegenüber der Branche, oder ihre Nachrichten gehören insgesamt zu den schlechtesten 2 % aller Firmen.
+
+Was verkauft wurde, kauft sie frühestens nach einem halben Jahr wieder. Fällt der ganze Markt, verkauft sie nur den Hebel, nicht die Aktien.
+
+| | pro Jahr | größter Verlust | aus 1.000 € wurden |
+|---|---|---|---|
+| **Entwicklung 2015 bis 2025** | | | |
+| Langfristig | 15,4 % | −33,8 % | 4.807 € |
+| ohne Blick auf die Nachrichten | 17,1 % | −38,9 % | 5.622 € |
+| Verkauf bei jeder schlechten Nachricht | 13,1 % | −34,7 % | 3.858 € |
+| nie verkaufen | 16,6 % | −33,7 % | 5.365 € |
+| nur die Aktien, ohne Hebel | 14,0 % | −30,5 % | 4.187 € |
+| Bot | 15,3 % | −24,8 % | 4.735 € |
+| S&P 500 | 13,4 % | −32,0 % | 3.948 € |
+| **Letztes Jahr** | | | |
+| Langfristig, einmaliger Test | +21,0 % | −15,2 % | 1.210 € |
+| Langfristig, nach der Korrektur | +8,8 % | −15,1 % | 1.088 € |
+| S&P 500 | +9,3 % | −11,2 % | 1.093 € |
+
+Die Regeln standen fest, bevor das letzte Jahr gerechnet wurde (Ausgabe in `data/results_schlusstest_langfristig_2026-12-22/`). Danach fiel ein Fehler auf: Die Archive ordnen jede siebte Abstufung und jede dritte gesenkte Prognose einer Firma zu, um die es gar nicht geht. Walmart wurde verkauft, weil Analysten Target abgestuft hatten. Jetzt zählt eine Schlagzeile nur noch für die Firma, von der sie handelt. Mit dieser Korrektur läuft auch das Übungskonto. Fehlerfrei ist die Erkennung trotzdem nicht: Von 47 Verkäufen nach einer Abstufung oder gesenkten Prognose beruhen 5 weiter auf einer falsch zugeordneten oder missverstandenen Schlagzeile. Bei 6 hatten Nutzer der Plattform Vetr die Aktie abgestuft und keine Analysten, das gab es nur bis 2017.
+
+- **Das letzte Jahr sagt fast nichts.** Eine so kleine Korrektur machte aus +21,0 % nur noch +8,8 %. Die Hälfte des Unterschieds kommt von einer einzigen Aktie, Sterling Infrastructure: Die erste Fassung hatte zufällig mehr davon gekauft, 6,9 statt 4,0 % des Kontos. Kaum merklich andere Punktzahlen ergeben 5 bis 22 %.
+- **Bei schlechten Nachrichten zu verkaufen hat bisher nicht geholfen.** 94 Aktien wurden bis 2025 deswegen verkauft. Im halben Jahr danach stiegen sie im Mittel um 5,8 %, der S&P 500 um 7,4 %. 57 % liefen schlechter als der Index, bei zufällig gewählten Aktien wären es 56 % gewesen. Ohne Blick auf die Nachrichten wären im Mittel aus 21 Rechnungen 0,6 Punkte pro Jahr mehr herausgekommen. Das kann auch Zufall sein.
+- **Der Grund: Wenn die Börse öffnet, steckt die Nachricht schon im Kurs.** Deshalb verkauft die Strategie nicht blind. Bei jeder schlechten Nachricht zu verkaufen hätte 1,6 Punkte pro Jahr gekostet, und zwar in 20 von 21 Rechnungen.
+- **Sie hält lange.** Die Hälfte der Aktien blieb mindestens neun Monate im Depot, ein Drittel länger als ein Jahr. Beim Bot ist es rund ein Monat. Am längsten blieb Cadence Design, sieben Jahre lang mit +643 %.
+- **Mehr als die Hälfte des Gewinns kam aus den Aktien**, der Rest aus dem Index mit Hebel. Beim Bot ist es umgekehrt. Besser als der Index liefen trotzdem nur 42 % der Käufe, genauso viele wie bei zufälliger Auswahl. Wenige große Gewinner tragen das Ergebnis.
+- **In einer langen Krise fällt sie tiefer als der Bot**, weil die Aktien liegen bleiben. Mit dem S&P 500 nachgerechnet hätte sie von 2007 bis 2009 rund 49 % verloren, der Index-Teil des Bots 37 %.
+- **Die 15,4 % sind geschönt.** Die Regeln wurden aus rund 60 Einstellungen ausgesucht. Kaum merklich andere Punktzahlen ergeben 14,2 bis 17,4 % pro Jahr.
+- **Mit zusätzlich 100 € im Monat** wären aus 14.200 € Einzahlungen 42.696 € geworden, mit dem S&P 500 35.350 €. Zwischendurch waren einmal 9.093 € Gewinn wieder weg.
+
+Auch dieses Konto startet am 23. Dezember 2026 mit 1.000 €.
+
 ## Sonnet zum Vergleich
 
 Das Sprachmodell Claude Sonnet 5.6 bekam jeden Montagmorgen dieselbe Rangliste, dieselben Nachrichten und dieselben Kurse wie der Bot und durfte frei entscheiden. Alle starteten am 2. November 2026 mit 1.000 € und zahlten dieselben Kosten. Weiter zurück wäre der Vergleich unfair, weil Sonnet die Zeit bis Oktober 2026 aus seinem Training kennen kann.
@@ -208,19 +246,22 @@ Der Bot muss fast jeden Gewinn im selben Jahr versteuern, ein gewöhnlicher ETF 
 | Bot | 38.932 € | 33.245 € |
 | Volles Risiko | 35.235 € | 30.334 € |
 | Bot mit Gold | 50.862 € | 40.459 € |
+| Langfristig | 42.696 € | 35.372 € |
 | S&P-500-ETF | 35.350 € | 31.709 € |
 | **1.000 € auf einmal** | | |
 | Bot | 4.735 € | 4.563 € |
 | Volles Risiko | 4.446 € | 4.421 € |
 | Bot mit Gold | 6.419 € | 6.065 € |
+| Langfristig | 4.807 € | 4.694 € |
 | S&P-500-ETF | 3.948 € | 3.667 € |
 | **20.000 € auf einmal** | | |
 | Bot | 94.697 € | 70.003 € |
 | Volles Risiko | 88.911 € | 65.815 € |
 | Bot mit Gold | 128.382 € | 87.418 € |
+| Langfristig | 96.146 € | 69.796 € |
 | S&P-500-ETF | 78.959 € | 68.337 € |
 
-Bei 1.000 € fängt der Freibetrag fast alles ab. Je mehr Geld im Konto ist, desto kleiner wird der Vorsprung des Bots, und „Volles Risiko“ fällt hinter den einfachen ETF zurück. Nicht enthalten sind die Vorabpauschale beim ETF und die Regel, dass Verluste aus Aktien nur mit Gewinnen aus Aktien verrechnet werden.
+Bei 1.000 € fängt der Freibetrag fast alles ab. Je mehr Geld im Konto ist, desto kleiner wird der Vorsprung des Bots, und „Volles Risiko“ fällt hinter den einfachen ETF zurück. Bei „Langfristig“ bliebe in Wirklichkeit etwas mehr übrig, denn die Steuer auf eine Aktie fällt erst beim Verkauf an, hier ist sie jedes Jahr abgezogen. Nicht enthalten sind die Vorabpauschale beim ETF und die Regel, dass Verluste aus Aktien nur mit Gewinnen aus Aktien verrechnet werden.
 
 ## Wie sicher ist der Vorsprung?
 
@@ -284,4 +325,4 @@ Bei der zweiten Prüfung am 22. Dezember 2026 fielen rund 20 Fehler auf, die den
 - **Übernahmen**: Die größten Einzelverluste entstanden, wenn eine leerverkaufte Firma über Nacht übernommen wurde.
 - **Das Sprachmodell** auf dem eigenen Rechner lässt sich nicht ehrlich an der Vergangenheit testen, weil es sie aus dem Training kennen kann. Es kommentiert deshalb nur. Seine Noten werden gespeichert und mit dem verglichen, was danach passiert.
 
-Was die drei Strategien wirklich können, zeigen erst die Übungskonten. Das des Bots läuft seit dem 22. Dezember 2026, die anderen beiden und das von Sonnet starten einen Tag später. Der Vergleich aller Konten mit dem S&P 500 steht im Dashboard unter „Ergebnis“.
+Was die vier Strategien wirklich können, zeigen erst die Übungskonten. Das des Bots läuft seit dem 22. Dezember 2026, die anderen drei und das von Sonnet starten einen Tag später. Der Vergleich aller Konten mit dem S&P 500 steht im Dashboard unter „Ergebnis“.
