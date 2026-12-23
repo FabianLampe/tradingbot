@@ -22,10 +22,10 @@ import config
 from src import machine
 from src.data import calendar, names, refresh
 from src.explain import headlines, reasons
-from src.features import model_input, panel
-from src.german import euro, percent
+from src.features import model_input, panel, short_features
+from src.german import euro, number, percent
 from src.model import ranking, table
-from src.portfolio import builder, gold, hold as longterm, settings, simulator, strategies
+from src.portfolio import builder, extras, hold as longterm, nasdaq, settings, simulator, strategies
 from src.portfolio.backtest import READ, score_of
 from src.portfolio.strategies import Strategy
 from src.runtime import paper
@@ -34,7 +34,12 @@ from src.storage import db
 
 LIVE = config.DATA_DIR / "live"
 SMALLEST = 0.50                                  # orders below 50 cents are not worth sending
-LABEL = {CORE: "S&P-500-ETF", LEVERED: "S&P-500-ETF mit Hebel", gold.SYMBOL: gold.NAME}
+
+
+def labels(s: Strategy) -> dict[str, str]:
+    """What everything is called that a strategy trades besides shares."""
+    index = nasdaq.etf(settings.load(s.config).rules)
+    return {CORE: index, LEVERED: f"{index} mit Hebel", **nasdaq.BESIDE}
 
 
 # ---------------------------------------------------------------- prices ----
@@ -97,24 +102,24 @@ def settle(s: Strategy, log=print) -> int:
     if state.day is None and orders.empty:
         return 0
     first = pd.Timestamp(orders["trade_day"].min()) if state.day is None else calendar.next_trading_day(state.day)
-    last = calendar.last_session()
+    last, fees = calendar.last_session(), (last_plan(s) or {}).get("borrow")
     n = 0
     for day in calendar.trading_days(first, last) if first <= last else []:
         name = str(day.date())
         todo = orders[orders["trade_day"] == name].to_dict("records")
         symbols = {o["symbol"] for o in todo} | set(state.positions)
         quotes = {x: quote(x, day, state.marks.get(x)) for x in symbols - {CORE, LEVERED}}
-        index = quote("SPY", day, state.day)
-        if not np.isfinite(index.close):
-            raise RuntimeError(f"SPY-Kurs vom {name} fehlt")
+        index, bench = quote(c.rules.index, day, state.day), quote("SPY", day, state.day)
+        if not np.isfinite(index.close + bench.close):
+            raise RuntimeError(f"{'SPY' if np.isfinite(index.close) else c.rules.index}-Kurs vom {name} fehlt")
         late = [o["symbol"] for o in todo if o["symbol"] in quotes and not np.isfinite(quotes[o["symbol"]].open)]
         if late and _still_coming(day):          # without a price an order would lapse
             log(f"  {s.name}: Kurse vom {day:%d.%m.%Y} fehlen noch für {', '.join(late)}, zweiter Versuch um Mitternacht")
             break
         for o in todo:                           # number of shares was fixed at the reference close
             if o["ref_day"]:
-                x = "SPY" if o["symbol"] in (CORE, LEVERED) else o["symbol"]
-                prev = index.prev if x == "SPY" else quotes[x].prev
+                x = c.rules.index if o["symbol"] in (CORE, LEVERED) else o["symbol"]
+                prev = index.prev if x == c.rules.index else quotes[x].prev
                 k = prev / _close(x, o["ref_day"])
                 o["value"] *= k if np.isfinite(k) else 1.0
         limit = calendar.trading_days(day - pd.Timedelta(days=20), day)[-paper.STALE_DAYS - 1]
@@ -122,7 +127,7 @@ def settle(s: Strategy, log=print) -> int:
                  if not np.isfinite(q.close) and pd.Timestamp(state.marks.get(x, name)) < limit}
         nights = (day - pd.Timestamp(state.day)).days if state.day else 0
         state, row, fills = paper.settle_day(state, name, todo, quotes, index, rate(day), nights,
-                                             c.costs, c.rules, stale)
+                                             c.costs, c.rules, stale, bench, fees)
         paper.book(state, row, fills, s.account)
         n += 1
         log(f"  {s.name} am {day:%d.%m.%Y}: Konto {euro(state.equity)}  ({percent(row['ret'], digits=2)} an dem Tag, "
@@ -232,7 +237,8 @@ def _why(rules: longterm.Rules, x, score: np.ndarray, t: int, ranked: pd.DataFra
             text = f"{place}: {r['pro'] if want > 0 else r['contra']}"
             return f"{reasons.bet(want, gain[j], risk[j])}. {text}" if rules.bet and want > 0 else text
         if now < 0:
-            return f"gehört nicht mehr zu den schlechtesten ({place})"
+            return f"{reasons.too_crowded(r['f:sold_short'])} ({place})" if r["f:sold_short"] > rules.crowded else \
+                f"gehört nicht mehr zu den schlechtesten ({place})"
         if bad is not None and longterm.because_of_news(where[j], bad[j], rules):
             title = headlines.behind(recent[recent["symbol"] == sym], int(bad[j]), sym, r["name"])
             fact = r[[k for k in r.index if k.startswith("f:")]].rename(lambda k: k[2:])
@@ -244,14 +250,14 @@ def _why(rules: longterm.Rules, x, score: np.ndarray, t: int, ranked: pd.DataFra
     return why
 
 
-def order_list(state: paper.State, want: dict[str, float], known: pd.Timestamp, fx: float, reason: Callable) -> list[dict]:
-    """The orders that turn an account into the wanted one (values at the close of `known`, short < 0)."""
+def order_list(state: paper.State, want: dict[str, float], known: pd.Timestamp, fx: float, reason: Callable, index: str = "SPY") -> list[dict]:
+    """The orders that turn an account into the wanted one (values at the close of `known`, short < 0). `index`: ETF of its index part."""
     out = []
     for sym in sorted(set(want) | set(state.positions)):
         now, new = state.positions.get(sym, 0.0), want.get(sym, 0.0)
         if abs(new - now) < SMALLEST and abs(new) > 0 or new == now:
             continue
-        price = _px("SPY") if sym == CORE else None if sym == LEVERED else _px(sym)
+        price = _px(index) if sym == CORE else None if sym == LEVERED else _px(sym)
         out.append({"symbol": sym, "action": _action(now, new), "value": new - now, "ref_day": str(known.date()), "ref_price": price,
                     "shares": abs(new - now) * fx / price if price else None, "reason": reason(sym, now, new)})
     return out
@@ -269,9 +275,12 @@ def _last_sold(s: Strategy, days: pd.DatetimeIndex, col: dict[str, int]) -> np.n
 
 def _orders(s: Strategy, x, r: ranking.Ranking, t: int, ranked: pd.DataFrame, recent: pd.DataFrame, trade_day: pd.Timestamp, log) -> dict:
     """Plan of one strategy: writes down its orders and returns what the dashboard shows about it."""
-    c, m, score = settings.load(s.config), x.m, score_of(r)
+    c, score = settings.load(s.config), score_of(r)
+    m = nasdaq.follow(x.m, c.rules.index)
     state = paper.load_state(s.account, c.start_capital)
     known = m.days[t - 1]                                     # last close the decision is based on
+    if not np.isfinite(m.bench["ac"].iloc[t - 1]):
+        raise RuntimeError(f"{c.rules.index}-Kurs vom {known.date()} fehlt")
     if state.positions and pd.Timestamp(state.day) < known:
         raise RuntimeError(f"Konto ist erst bis {state.day} abgerechnet, Kurse gehen bis {known.date()}")
     col = {i: j for j, i in enumerate(m.ids)}
@@ -281,9 +290,10 @@ def _orders(s: Strategy, x, r: ranking.Ranking, t: int, ranked: pd.DataFrame, re
             hold[col[sym]] = v / state.equity
     index_hold = (state.positions.get(CORE, 0.0) / state.equity,
                   state.positions.get(LEVERED, 0.0) / state.equity * c.rules.lever)
-    au = gold.prices(m.days) if c.rules.gold else None
+    legs = nasdaq.leg_prices(c.rules, m.days)
+    shorted = short_features.sold_short(x.feats) if c.rules.borrow else None
     bad = longterm.bad_news(headlines.events(x.news, m.ids, t + 1), x.feats, x.ok, r.parts["Nachrichten"], t) if c.rules.own else None
-    planner = simulator.Planner(m, score, x.ok, x.ivol, c.rules, c.weekday, au, bad)
+    planner = simulator.Planner(m, score, x.ok, x.ivol, c.rules, c.weekday, legs, bad, shorted)
     if bad is not None:
         planner.sold = _last_sold(s, m.days, col)
     p = planner(t, hold, index_hold)
@@ -292,57 +302,66 @@ def _orders(s: Strategy, x, r: ranking.Ranking, t: int, ranked: pd.DataFrame, re
     info = {k: float(v) for k, v in p.info.items()}
     want = {m.ids[j]: float(p.weights[j]) * state.equity for j in np.flatnonzero(p.weights)}
     want[CORE], want[LEVERED] = p.index[0] * state.equity, p.index[1] / c.rules.lever * state.equity
-    if au is not None:
-        info["gold"] = planner.in_gold(t, state.positions.get(gold.SYMBOL, 0.0) / state.equity)
-        want[gold.SYMBOL] = info["gold"] * state.equity
+    for e in planner.extras:
+        info[e.key] = planner.resized(t, e, state.positions.get(e.symbol, 0.0) / state.equity)
+        want[e.symbol] = info[e.key] * state.equity
+    fees = {} if shorted is None else {sym: round(float(nasdaq.borrow_fee(shorted[t, col[sym]], c.rules)), 4)
+                                       for sym, v in (state.positions | want).items() if v < 0 and sym in col}
+    side = {e.symbol: e for e in planner.extras}
     why, fx = _why(c.rules, x, score, t, ranked, info["index_vol"], None if bad is None else bad[t], recent), eur_usd()
 
     def reason(sym: str, now: float, new: float) -> str:
-        if sym == gold.SYMBOL and au is not None:
-            return gold.why(au["ac"], now / state.equity, new / state.equity, c.rules)
-        if sym in LABEL:
-            return f"bringt das Marktrisiko des Kontos auf das {info['beta']:.2f}-Fache des S&P 500".replace(".", ",")
-        return why(sym, now / state.equity, new / state.equity)
+        if sym in side:
+            return extras.why(legs[sym]["ac"], now / state.equity, new / state.equity, side[sym])
+        if sym in (CORE, LEVERED):
+            return f"bringt das Marktrisiko des Kontos auf das {number(info['beta'], 2)}-Fache des {nasdaq.INDEXES[c.rules.index]}"
+        text = why(sym, now / state.equity, new / state.equity)
+        return f"{text}. Leihgebühr etwa {percent(fees[sym], False, 0)} im Jahr" if new < 0 and fees.get(sym, 0.0) >= 0.01 else text
 
     trading = bool(planner.trade[t]) or not state.positions
-    orders = order_list(state, want, known, fx, reason) if trading else []
+    orders = order_list(state, want, known, fx, reason, c.rules.index) if trading else []
     stamp = pd.Timestamp.now(tz="Europe/Berlin").isoformat(timespec="seconds")
     paper.place_orders(str(trade_day.date()), orders, stamp, s.account)
     provisional = bool(trade_day != m.days[t] or _before_decision(trade_day))
     log(f"  {s.name}: {len(orders)} Orders für die Eröffnung am {trade_day:%d.%m.%Y}" + (" (vorläufig)" if provisional else ""))
     return {"decided_at": stamp, "trade_day": str(trade_day.date()), "prices_until": str(known.date()), "provisional": provisional,
             "companies": int(len(ranked)), "headlines": int((x.news["t"] == t).sum()), "orders": len(orders),
-            "equity": state.equity, "eur_usd": fx, "market": info}
+            "equity": state.equity, "eur_usd": fx, "market": info, "borrow": fees}
 
 
 def decide(which: Sequence[Strategy], log=print, warnings: list[str] | None = None) -> tuple[list[tuple[Strategy, dict]], list[Exception]]:
-    """Rank all companies once, then write down the orders of every strategy in `which` for the next opening auction."""
+    """Rank all companies, then write down the orders of every strategy in `which` for the next opening auction."""
     x = model_input.build(read=READ)
     t = len(x.m.days) - 1
     _bridge_gaps(x, t, log)
     r = ranking.rank_companies(table.make_table(x), x.y, x.ok, x.m.days)
-    ranked, links = _snapshot(x, r, t)
+    weight = {s: settings.load(s.config).rules.sellers for s in strategies.ALL}      # of the short sellers in its ranking
+    heard = {w: ranking.with_short_sellers(r, x.feats, x.ok, w) if w else r for w in {0.0, *weight.values()}}
+    tables = {w: _snapshot(x, q, t) for w, q in heard.items()}
     recent = _recent_news(x, t)
     trade_day = calendar.next_open()
     LIVE.mkdir(parents=True, exist_ok=True)
     (LIVE / "history").mkdir(exist_ok=True)
 
     def job(s: Strategy) -> tuple[Strategy, dict]:
-        plan = _orders(s, x, r, t, ranked, recent, trade_day, log) | {"warnings": warnings or []}
+        plan = _orders(s, x, heard[weight[s]], t, tables[weight[s]][0], recent, trade_day, log) | {"warnings": warnings or []}
         db.save_text(json.dumps(plan, ensure_ascii=False, indent=1), LIVE / s.plan)
         return s, plan
 
     plans, failed = _each(which, job, log)
-    for s in strategies.accounts():
-        part = paper.planned(s.account, settings.load(s.config).start_capital)
-        ranked[s.share] = ranked["symbol"].map(part).fillna(0.0)
-    db.save(ranked, LIVE / "ranking.parquet")
-    db.save(links, LIVE / "links.parquet")
+    parts = {s.share: paper.planned(s.account, settings.load(s.config).start_capital) for s in strategies.accounts()}
+    files = {s.ranking: weight[s] for s in reversed(strategies.ALL)}
+    for name, w in files.items():
+        db.save(tables[w][0].assign(**{k: tables[w][0]["symbol"].map(p).fillna(0.0) for k, p in parts.items()}), LIVE / name)
+    db.save(tables[0.0][1], LIVE / "links.parquet")
     db.save(recent, LIVE / "news.parquet")
-    db.save(ranked[["symbol", "score", "slow", "fast", *(s.share for s in strategies.accounts())]],
-            LIVE / "history" / f"{trade_day.date()}.parquet")
+    past = tables[0.0][0][["symbol", "score", "slow", "fast"]]
+    past = past.assign(**{k: past["symbol"].map(p).fillna(0.0) for k, p in parts.items()},
+                       **{f"score_{s.results}": past["symbol"].map(tables[weight[s]][0].set_index("symbol")["score"])
+                          for s in strategies.ALL if weight[s]})
+    db.save(past, LIVE / "history" / f"{trade_day.date()}.parquet")
     db.save(r.weights, LIVE / "trust.parquet")
-    del x, r
+    del x, r, heard
     machine.free_memory()
     return plans, failed
 

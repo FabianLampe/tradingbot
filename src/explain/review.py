@@ -12,8 +12,8 @@ import pandas as pd
 from src.data import names
 from src.explain import headlines, reasons
 from src.features import panel
-from src.model.ranking import Ranking
-from src.portfolio import builder, hold, simulator
+from src.model.ranking import SELLERS, Ranking
+from src.portfolio import builder, hold, nasdaq, simulator
 from src.portfolio.builder import HORIZON, Rules
 
 GROUPS = 10
@@ -65,6 +65,8 @@ def why_closed(long: bool, was: pd.Series, now: pd.Series, fact: pd.Series, frie
         return "wird zu wenig gehandelt"
     if not long and fact["vol"] > rules.short_max_vol:
         return "schwankt zu stark für einen Leerverkauf"
+    if not long and fact["sold_short"] > getattr(rules, "crowded", np.inf):
+        return f"{reasons.too_crowded(fact['sold_short'])} (Rang {now['rank']:.0f})"
     if np.isfinite(stake):
         return f"{reasons.bet_ended(stake)} (Rang {now['rank']:.0f})"
     change = (now - was).drop(["rank", "of"]).sort_values(ascending=long)
@@ -72,6 +74,7 @@ def why_closed(long: bool, was: pd.Series, now: pd.Series, fact: pd.Series, frie
     for g in [g for g, v in change.items() if (v < -0.15 if long else v > 0.15)][:2]:
         turned = now[g] < 0 if long else now[g] > 0
         text.append(reasons.phrase(g, not long, fact, friends) if turned else
+                    f"{'mehr' if long else 'weniger'} Leerverkäufe durch andere als am Anfang" if g == SELLERS else
                     f"{g} {'schwächer als beim Kauf' if long else 'besser als beim Leerverkauf'}")
     move = f"Rang von {was['rank']:.0f} auf {now['rank']:.0f} {'gefallen' if long else 'gestiegen'}"
     return f"{move}: {'; '.join(text)}" if text else move
@@ -208,11 +211,13 @@ def portfolio(x, weights: np.ndarray, daily: pd.DataFrame, start: int, rules: Ru
         i = index[k + 1] / index[k] - 1
         plain = daily["x1"].iloc[k] * worth[k] * (1 + i)
         levered = daily["x2"].iloc[k] / rules.lever * worth[k] * max(1 + rules.lever * i, 0.0)
-        au = (daily["gold_size"] + daily["gold"]).iloc[k] * worth[k] if "gold" in daily else 0.0
-        rest = pd.DataFrame({"kind": ["ETF", "ETF", "Gold", "Bargeld"], "value": [plain, levered, au, worth[k + 1] - d["value"].sum() - plain - levered - au],
-                             "name": ["S&P-500-ETF", f"S&P-500-ETF mit {rules.lever:.0f}-fachem Hebel", "Gold", "Bargeld"],
-                             "acts_like": [plain, levered * rules.lever, au, 0.0]})
-        out.append(pd.concat([d, rest[(rest["kind"] != "Gold") | (rest["value"] != 0)]]).assign(date=daily.index[k]))
+        side = {e.name: v for e in getattr(rules, "extras", ()) if e.key in daily                      # gold and Bitcoin
+                for v in [(daily[f"{e.key}_size"] + daily[e.key]).iloc[k] * worth[k]] if v}
+        rest = pd.DataFrame({"kind": ["ETF", "ETF", *side, "Bargeld"],
+                             "value": [plain, levered, *side.values(), worth[k + 1] - d["value"].sum() - plain - levered - sum(side.values())],
+                             "name": [nasdaq.etf(rules), f"{nasdaq.etf(rules)} mit {rules.lever:.0f}-fachem Hebel", *side, "Bargeld"],
+                             "acts_like": [plain, levered * rules.lever, *side.values(), 0.0]})
+        out.append(pd.concat([d, rest]).assign(date=daily.index[k]))
     return pd.concat(out, ignore_index=True)
 
 

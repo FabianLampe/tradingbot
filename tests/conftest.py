@@ -24,6 +24,7 @@ def invented_accounts(monkeypatch, tmp_path):
     monkeypatch.setattr(strategies, "RISK", own[1])
     monkeypatch.setattr(strategies, "GOLD", own[2])
     monkeypatch.setattr(strategies, "HOLD", own[3])
+    monkeypatch.setattr(strategies, "NASDAQ", own[4])
     guest = replace(strategies.SONNET, account=tmp_path / strategies.SONNET.account.name)
     monkeypatch.setattr(strategies, "SONNET", guest)
     monkeypatch.setattr(strategies, "GUESTS", (guest,))

@@ -6,7 +6,7 @@ minus spread, slippage and overnight interest, exactly as in the simulator.
 
 Values are kept in account currency per position. Shares and ETFs are paid for
 with own cash; short positions are CFDs whose gains and losses are settled daily.
-Gold is bought completely on credit (see src/portfolio/gold.py) and counts among the purchases.
+Gold and Bitcoin are bought completely on credit (see src/portfolio/extras.py) and count among the purchases.
 
 Every strategy has its own account. That is why no function has a default for `path`.
 """
@@ -22,9 +22,8 @@ import numpy as np
 import pandas as pd
 
 from src.portfolio.builder import Costs, Rules
-from src.portfolio.gold import SYMBOL as GOLD
 
-CORE, LEVERED = "INDEX", "INDEX_HEBEL"          # S&P 500 ETF and leveraged ETF
+CORE, LEVERED = "INDEX", "INDEX_HEBEL"          # ETF on the index of the strategy, usually the S&P 500, and its leveraged version
 START_CASH = 1000.0
 STALE_DAYS = 5                                  # no quote for a week: paid out at the last price
 
@@ -106,13 +105,18 @@ def place_orders(trade_day: str, orders: list[dict], decided_at: str, path: Path
 
 
 def settle_day(state: State, day: str, orders: list[dict], quotes: dict[str, Quote], index: Quote, rf: float,
-               nights: int, costs: Costs, rules: Rules, stale: set[str] = frozenset()) -> tuple[State, dict, list[dict]]:
+               nights: int, costs: Costs, rules: Rules, stale: set[str] = frozenset(), bench: Quote | None = None,
+               fees: dict[str, float] | None = None) -> tuple[State, dict, list[dict]]:
     """One trading day: overnight move, orders at the open, move until the close.
 
     `orders` hold signed values at the previous close (+ buy, - sell).
     `stale`  shares without a quote for days; they are paid out at the last price.
+    `bench`  the S&P 500, if the index part of the account follows another index than this one.
+    `fees`   yearly fee for borrowing a share that is sold short, for accounts that pay one.
     """
     pos = dict(state.positions)
+    beside = {e.symbol: e for e in getattr(rules, "extras", ())}
+    bench = bench or index
     equity = state.equity
     pnl = {"long": 0.0, "short": 0.0, "core": 0.0}
     moves: dict[str, float] = {}
@@ -136,14 +140,15 @@ def settle_day(state: State, day: str, orders: list[dict], quotes: dict[str, Quo
             pnl["core" if s in (CORE, LEVERED) else "long" if v > 0 else "short"] += d
 
     # 1. the night(s) before: interest on what is held, then the opening gap
-    au = pos.get(GOLD, 0.0)
-    long = sum(v for s, v in pos.items() if v > 0 and s not in (CORE, LEVERED, GOLD))
+    side = {s: pos[s] for s in beside if s in pos}
+    long = sum(v for s, v in pos.items() if v > 0 and s not in (CORE, LEVERED, *beside))
     short = -sum(v for v in pos.values() if v < 0)
     c1, c3 = pos.get(CORE, 0.0), pos.get(LEVERED, 0.0)
-    need = c1 + c3 + long + rules.reserve * short + (rules.gold_reserve * au if au else 0.0)
-    credit = max(0.0, (need - equity) / (1 - rules.reserve)) + au
+    need = c1 + c3 + long + rules.reserve * short + sum(beside[s].reserve * v for s, v in side.items())
+    credit = max(0.0, (need - equity) / (1 - rules.reserve)) + sum(side.values())
     fin = ((rf + costs.fin_long) * credit - (rf - costs.fin_short) * short + costs.etf_fee * c1
-           + costs.lever_cost(rules.lever, rf) * rules.lever * c3) * nights / 365.0
+           + costs.lever_cost(rules.lever, rf) * rules.lever * c3 + sum(beside[s].rate * v for s, v in side.items())
+           - sum(v * (fees or {}).get(s, 0.0) for s, v in pos.items() if v < 0)) * nights / 365.0
     move("prev", "open")
     equity -= fin
     at_open = equity
@@ -157,8 +162,9 @@ def settle_day(state: State, day: str, orders: list[dict], quotes: dict[str, Quo
                 fills.append({**o, "status": "nicht ausgeführt", "fill_value": 0.0, "cost": 0.0, "fill_price": None})
                 continue
         value = o["value"] * ratio(s, "prev", "open")
+        fee = beside[s].fee if s in beside else None
         bps = costs.index_bps * 1e-4 * costs.spread_mult if s in (CORE, LEVERED) \
-            else float(costs.one_way(np.array([quotes[s].adv]))[0])
+            else float(costs.one_way(np.array([quotes[s].adv]))[0]) if fee is None else fee * costs.spread_mult
         cost = abs(value) * bps
         old = pos.get(s, 0.0)
         new = 0.0 if abs(old + value) < 0.01 else old + value
@@ -179,10 +185,10 @@ def settle_day(state: State, day: str, orders: list[dict], quotes: dict[str, Quo
            "short": -sum(v for v in pos.values() if v < 0) / equity,
            "core": (pos.get(CORE, 0.0) + rules.lever * pos.get(LEVERED, 0.0)) / equity, "moves": moves}
     first = state.day is None
-    bench = state.benchmark * (index.close / index.open if first else index.close / index.prev)
+    compared = state.benchmark * (bench.close / bench.open if first else bench.close / bench.prev)
     marks = {s: day if s in (CORE, LEVERED) or (s in quotes and np.isfinite(quotes[s].close))
              else state.marks.get(s, day) for s in pos}
-    return State(day, equity, pos, bench, marks), row, fills
+    return State(day, equity, pos, compared, marks), row, fills
 
 
 def book(state: State, row: dict, fills: list[dict], path: Path) -> None:
@@ -215,9 +221,15 @@ def book(state: State, row: dict, fills: list[dict], path: Path) -> None:
                           (gain, put_in, None if now else row["day"], t["id"]))
 
 
-def open_orders(path: Path) -> pd.DataFrame:
+def _read(sql: str, path: Path) -> pd.DataFrame:
+    """Numbers stay numbers, also on a day without a single price or number of shares."""
     with connect(path) as c:
-        return pd.read_sql_query("SELECT * FROM orders WHERE status = 'offen' ORDER BY ABS(value) DESC", c)
+        d = pd.read_sql_query(sql, c)
+    return d.astype({x: float for x in ("ref_price", "shares") if x in d})
+
+
+def open_orders(path: Path) -> pd.DataFrame:
+    return _read("SELECT * FROM orders WHERE status = 'offen' ORDER BY ABS(value) DESC", path)
 
 
 def planned(path: Path, start_capital: float = START_CASH) -> dict[str, float]:
@@ -267,5 +279,4 @@ def rename(moves: dict[str, str], path: Path) -> None:
 def table(name: str, path: Path) -> pd.DataFrame:
     if name not in ("account", "orders", "trades", "opinions"):
         raise ValueError(name)
-    with connect(path) as c:
-        return pd.read_sql_query(f"SELECT * FROM {name}", c)
+    return _read(f"SELECT * FROM {name}", path)

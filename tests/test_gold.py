@@ -7,13 +7,14 @@ import pandas as pd
 import pytest
 
 from src.explain import review
-from src.portfolio import gold, savings, settings, simulator, strategies
+from src.portfolio import extras, nasdaq, savings, settings, simulator, strategies
 from src.portfolio.builder import Costs
 from src.portfolio.gold import Rules
 from src.runtime import daily, paper
 from test_paper import _replay
 
 RULES = Rules(gold=0.06)
+wanted = lambda close, rules: extras.wanted(close, rules.extras[0])
 START, STOP = 380, 460
 
 
@@ -29,31 +30,31 @@ def metal(market) -> pd.DataFrame:
 
 
 def test_gold_is_held_only_above_its_average_and_less_of_it_when_it_swings(metal):
-    part, c = gold.wanted(metal["ac"], RULES), metal["ac"]
+    part, c = wanted(metal["ac"], RULES), metal["ac"]
     below = (c < c.rolling(200).mean()).shift(1, fill_value=False)
     assert (part[below] == 0).all() and (part[~below].iloc[201:] > 0).all() and below.iloc[START:STOP].sum() > 5
-    assert (gold.wanted(c, replace(RULES, gold_trend=False)).iloc[201:] > 0).all()
+    assert (wanted(c, replace(RULES, gold_trend=False)).iloc[201:] > 0).all()
     # 6 % swing for the account: gold with 6 % a year would fill it once, gold with 12 % half of it
     r = np.random.default_rng(1).normal(0.001, 0.12 / np.sqrt(252), 4000)
     wild = pd.Series(100 * np.cumprod(1 + r))
-    assert gold.wanted(wild, replace(RULES, gold_trend=False)).iloc[300:].mean() == pytest.approx(0.5, rel=0.05)
-    assert gold.wanted(100 * (wild / 100) ** 0.1, RULES).max() == RULES.gold_most
+    assert wanted(wild, replace(RULES, gold_trend=False)).iloc[300:].mean() == pytest.approx(0.5, rel=0.05)
+    assert wanted(100 * (wild / 100) ** 0.1, RULES).max() == RULES.gold_most
 
 
 def test_the_part_in_gold_knows_nothing_of_the_same_day(metal):
     c, cut = metal["ac"], 400
     other = c.where(np.arange(len(c)) < cut, 0.5 * c)
-    a, b = gold.wanted(c, RULES), gold.wanted(other, RULES)
+    a, b = wanted(c, RULES), wanted(other, RULES)
     pd.testing.assert_series_equal(a.iloc[:cut + 1], b.iloc[:cut + 1])
     assert b.iloc[cut + 1] == 0 < a.iloc[cut - 20]
     late = c.copy()                                          # the last price comes too late: the one before counts
     late.iloc[-1] = np.nan
-    assert np.isfinite(gold.wanted(late, RULES)).all()
+    assert np.isfinite(wanted(late, RULES)).all()
 
 
 @pytest.mark.parametrize("now, want, new", [(0, 0.4, 0.4), (0.4, 0, 0), (0.4, 0.45, 0.4), (0.4, 0.55, 0.55), (0.4, 0.2, 0.2), (0, 0, 0)])
 def test_small_changes_cause_no_trades(now, want, new):
-    assert gold.resize(now, want, RULES) == new
+    assert extras.resize(now, want, RULES.extras[0]) == new
 
 
 def test_gold_costs_interest_on_all_of_it_even_with_cash_in_the_account():
@@ -70,14 +71,14 @@ def test_gold_costs_interest_on_all_of_it_even_with_cash_in_the_account():
 def test_the_paper_account_books_gold_like_the_simulator_to_the_cent(market, signal, metal):
     """As without gold: no leveraged ETF and interest that cancels out, then both must agree exactly."""
     costs = Costs(fin_long=-0.03, fin_short=0.03, etf_fee=0.0, lev_fee_2x=-0.03, lev_fee_3x=-0.06)
-    sim, own, state = _replay(market, signal, replace(RULES, dial=0.15), costs, 0.03, START, STOP, au=metal)
-    without, _, _ = _replay(market, signal, replace(RULES, dial=0.15), costs, 0.03, START, STOP)
+    sim, own, state = _replay(market, signal, replace(RULES, dial=0.15), costs, 0.03, START, STOP, legs={"GLD": metal})
+    without, _, _ = _replay(market, signal, replace(RULES, dial=0.15, gold=0.0), costs, 0.03, START, STOP)
     assert np.abs(sim - own).max() < 0.01 and np.abs(sim - without).max() > 5
 
 
 def test_the_paper_account_books_gold_with_all_costs(market, signal, metal, tmp_path):
     db = tmp_path / "p.sqlite"
-    sim, own, _ = _replay(market, signal, replace(RULES, dial=3.0, max_beta=3.0), Costs(), 0.035, START, STOP, db, metal)
+    sim, own, _ = _replay(market, signal, replace(RULES, dial=3.0, max_beta=3.0), Costs(), 0.035, START, STOP, db, {"GLD": metal})
     assert np.abs(own / sim - 1).max() < 0.01
     t = paper.table("trades", db).query("symbol == 'GLD'")
     assert len(t) >= 1 and t["closed"].notna().any() and (t["side"] == "kauf").all()
@@ -86,8 +87,9 @@ def test_the_paper_account_books_gold_with_all_costs(market, signal, metal, tmp_
 def test_gold_leaves_the_shares_and_the_index_alone(market, signal, metal):
     """Everything else is bought as without gold, and its result is added day by day."""
     score, ok, ivol = signal
-    play = lambda au: simulator.simulate(market, score, ok, ivol, START, STOP, Costs(), RULES, rf=np.full(len(market.days), 0.03), gold_prices=au)
-    a, b = play(metal), play(None)
+    play = lambda part: simulator.simulate(market, score, ok, ivol, START, STOP, Costs(), replace(RULES, gold=part),
+                                           rf=np.full(len(market.days), 0.03), legs={"GLD": metal})
+    a, b = play(0.06), play(0.0)
     d = a.daily
     assert "gold" not in b.daily and (d["gold_size"] == 0).any() and d["gold_size"].max() > 0.3
     move = metal["ao"].shift(-1) / metal["ao"] - 1
@@ -99,7 +101,7 @@ def test_gold_leaves_the_shares_and_the_index_alone(market, signal, metal):
 
 def test_the_portfolio_with_gold_adds_up_to_the_account(market, signal, metal):
     score, ok, ivol = signal
-    res = simulator.simulate(market, score, ok, ivol, START, STOP, Costs(), RULES, rf=np.zeros(len(market.days)), gold_prices=metal)
+    res = simulator.simulate(market, score, ok, ivol, START, STOP, Costs(), RULES, rf=np.zeros(len(market.days)), legs={"GLD": metal})
     n, x = len(res.daily), SimpleNamespace(m=market)
     done = pd.DataFrame(columns=["symbol", "opened", "name", "sector", "long", "why"]).astype({"opened": market.days.dtype, "long": bool})
     ends = [3, int(np.flatnonzero(res.daily["gold_size"] == 0)[0]), n - 1]
@@ -141,7 +143,7 @@ def test_the_live_bot_orders_gold_and_says_why(market, signal, metal, monkeypatc
     r = SimpleNamespace(slow=score, alpha=lambda vol, h: score)
     ranked = pd.DataFrame({"symbol": m.ids, "rank": np.arange(1, 301), "pro": "gut", "contra": "schlecht"})
     known = metal[metal.index < m.days[t]].reindex(market.days)                       # today's prices do not exist yet
-    monkeypatch.setattr(gold, "prices", lambda days: known.reindex(days))
+    monkeypatch.setattr(extras, "prices", lambda sym, days: {"GLD": known}[sym].reindex(days))
     monkeypatch.setattr(daily, "eur_usd", lambda: 1.0)
     monkeypatch.setattr(daily, "history", lambda sym: None)
     plan = lambda who: daily._orders(who, x, r, t, ranked, pd.DataFrame({"symbol": []}), m.days[t], lambda text: None)
@@ -156,7 +158,7 @@ def test_the_live_bot_orders_gold_and_says_why(market, signal, metal, monkeypatc
     assert "GLD" not in set(paper.open_orders(s.account)["symbol"])
     # gold has fallen below its average: everything is sold, and the reason says so
     fallen = known.mul(np.where(np.arange(len(known)) == t - 1, 0.5, 1.0), axis=0)
-    monkeypatch.setattr(gold, "prices", lambda days: fallen.reindex(days))
+    monkeypatch.setattr(extras, "prices", lambda sym, days: {"GLD": fallen}[sym].reindex(days))
     plan(s)
     sold = paper.open_orders(s.account).set_index("symbol").loc["GLD"]
     assert sold["action"] == "Verkaufen" and "unter seinen 200-Tage-Durchschnitt gefallen" in sold["reason"]
@@ -166,6 +168,6 @@ def test_the_live_bot_orders_gold_and_says_why(market, signal, metal, monkeypatc
 
 
 def test_a_change_of_size_is_explained(metal):
-    text = gold.why(metal["ac"], 0.3, 0.45, RULES)
+    text = extras.why(metal["ac"], 0.3, 0.45, RULES.extras[0])
     assert text.startswith("Gold schwankt ruhiger als zuvor: jetzt 45 % des Kontos") and "6 % Schwankung" in text
-    assert "stärker" in gold.why(metal["ac"], 0.45, 0.3, RULES)
+    assert "stärker" in extras.why(metal["ac"], 0.45, 0.3, RULES.extras[0])

@@ -13,11 +13,11 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-LIGHT = dict(blue="#257de0", orange="#f47230", aqua="#00b894", gold="#896a01", plum="#a01889", red="#ec4647", ink="#191919", soft="#666666",
-             grid="#e7e7e7", axis="#c2c2c2", grey="#8a8a8a", surface="#ffffff", mid="#efefef",
+LIGHT = dict(blue="#257de0", orange="#f47230", aqua="#00b894", gold="#896a01", plum="#a01889", violet="#5219cd", red="#ec4647", ink="#191919",
+             soft="#666666", grid="#e7e7e7", axis="#c2c2c2", grey="#8a8a8a", surface="#ffffff", mid="#efefef",
              ramp=["#ffffff", "#cce3fd", "#84b9f3", "#338ced", "#1b64be", "#0e3d7e"])
-DARK = dict(blue="#338ced", orange="#e76624", aqua="#00a888", gold="#92600b", plum="#bb3aa9", red="#eb6263", ink="#efefef", soft="#9c9c9c",
-            grid="#303030", axis="#474747", grey="#8a8a8a", surface="#191919", mid="#383838",
+DARK = dict(blue="#338ced", orange="#e76624", aqua="#00a888", gold="#92600b", plum="#bb3aa9", violet="#7332fd", red="#eb6263", ink="#efefef",
+            soft="#9c9c9c", grid="#303030", axis="#474747", grey="#8a8a8a", surface="#191919", mid="#383838",
             ramp=["#191919", "#0e3d7e", "#1757ac", "#257de0", "#6aabf1", "#cce3fd"])
 FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif'
 
@@ -131,13 +131,18 @@ def matrix(d: pd.DataFrame, text: Callable[[float], str], total: pd.Series | Non
     c = colors()
     top = float(np.nanmax(np.abs(d.to_numpy(float)))) or 1.0
     red, blue = (_mix(c[x], c["surface"], 0.62) for x in ("red", "blue"))      # pale enough to read the numbers on it
-    f = _base(row * len(d) + 40, showlegend=False)
+    lines = 2 if len(d.columns) > 6 else 1                 # many columns: long names in two lines
+    f = _base(row * len(d) + 18 * lines + 16, showlegend=False)
+    f.update_layout(margin=dict(l=8, r=16, t=18 * lines + 8, b=8))
     f.add_heatmap(x=d.columns, y=d.index, z=d, zmin=-top, zmax=top, xgap=2, ygap=2, showscale=False,
                   colorscale=[[0, red], [0.5, c["mid"]], [1, blue]], text=d.map(text), texttemplate="%{text}",
                   textfont=dict(color=c["ink"], size=13), hovertemplate=hover + "<extra></extra>")
     if total is not None:
         f.add_scatter(x=["Zusammen"] * len(d), y=d.index, mode="text", text=[f"<b>{text(v)}</b>" for v in total],
                       textfont=dict(color=c["ink"], size=14), hoverinfo="skip", cliponaxis=False)
+    if lines > 1:
+        names = [*d.columns, *(["Zusammen"] if total is not None else [])]
+        f.update_xaxes(tickvals=names, ticktext=[str(x).replace(" und ", " und<br>") for x in names])
     f.update_xaxes(type="category", side="top", showline=False, ticks="", tickfont=dict(color=c["ink"]), range=[-0.5, len(d.columns) - 0.5 + (total is not None)])
     f.update_yaxes(type="category", range=[len(d) - 0.5, -0.5], showgrid=False, ticks="", tickfont=dict(color=c["ink"]), ticklabelstandoff=6)
     return f
@@ -160,17 +165,17 @@ def forecast(groups: list[str], said: list[float], came: list[float]) -> go.Figu
     return f
 
 
-def exposure(d: pd.DataFrame) -> go.Figure:
-    """Planned market risk per day; shaded while the S&P 500 is below its 200-day average."""
+def exposure(d: pd.DataFrame, index: str) -> go.Figure:
+    """Planned market risk per day; shaded while the index is below its 200-day average."""
     c = colors()
     f = _base(300, hovermode="x unified")
     below = ~d["above_trend"].astype(bool)
     for _, run in d[below].groupby((below != below.shift()).cumsum()[below]):
         f.add_vrect(x0=run.index[0], x1=run.index[-1] + pd.Timedelta(days=1), fillcolor=c["grid"], line_width=0, layer="below")
-    f.add_scatter(x=d.index[:1], y=[None], name="S&P 500 unter seinem 200-Tage-Schnitt", mode="markers",
+    f.add_scatter(x=d.index[:1], y=[None], name=f"{index} unter seinem 200-Tage-Schnitt", mode="markers",
                   marker=dict(symbol="square", size=12, color=c["grid"]))
     f.add_scatter(x=d.index, y=d["market"], name="Marktrisiko", mode="lines", line=dict(color=c["blue"], width=2),
-                  customdata=d["index_vol"], hovertemplate="%{y:.2f}-fach (Schwankung des S&P 500: %{customdata:.0%} im Jahr)")
+                  customdata=d["index_vol"], hovertemplate=f"%{{y:.2f}}-fach (Schwankung des {index}: %{{customdata:.0%}} im Jahr)")
     f.update_xaxes(hoverformat="%d.%m.%Y")
     f.update_yaxes(range=[0, 1.05 * float(d["market"].max())], tickformat=".1f", ticksuffix="-fach")
     return f

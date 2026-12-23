@@ -7,7 +7,8 @@ import pytest
 
 from src.data import calendar
 from src.portfolio import settings, strategies
-from src.portfolio.builder import Costs, Rules
+from src.portfolio.builder import Costs
+from src.portfolio.nasdaq import Rules
 from src.runtime import daily, paper
 
 DAYS = pd.DatetimeIndex(["2026-03-02", "2026-03-03", "2026-03-04", "2026-03-05", "2026-03-06"])
@@ -24,6 +25,7 @@ def world(monkeypatch, tmp_path):
     files = {"SPY": frame([500, 500, 505, 505, 505], [500, 505, 505, 505, 505])}
     monkeypatch.setattr(daily.db, "read_prices", lambda s: files[s] if s in files else (_ for _ in ()).throw(FileNotFoundError(s)))
     monkeypatch.setattr(daily, "rate", lambda day: 0.0)
+    monkeypatch.setattr(daily, "LIVE", tmp_path)
     monkeypatch.setattr(calendar, "last_session", lambda now=None: DAYS[-1])
     free = Costs(fin_long=0, fin_short=0, etf_fee=0, lev_fee_2x=0, lev_fee_3x=0, index_bps=0, spread_mult=0)
     monkeypatch.setattr(settings, "load", lambda path: settings.Settings(Rules(), free, None, 1000.0))
@@ -174,8 +176,8 @@ def test_a_guest_is_booked_but_never_planned(planned):
 
 def test_every_strategy_trades_its_own_account(planned):
     plans = daily.run(lambda m: None)
-    assert [s.name for s, _ in plans] == planned == ["Bot", "Volles Risiko", "Bot mit Gold", "Langfristig"]
-    assert [paper.load_state(s.account).equity for s in strategies.ALL] == pytest.approx([1010, 1100, 1000, 1000])      # 10 % on 100 €, on all, on nothing
+    assert [s.name for s, _ in plans] == planned == ["Bot", "Volles Risiko", "Bot mit Gold", "Langfristig", "Nasdaq-Bot"]
+    assert [paper.load_state(s.account).equity for s in strategies.ALL] == pytest.approx([1010, 1100, 1000, 1000, 1000])      # 10 % on 100 €, on all, on nothing
     assert daily.held() == ("A",)
 
 
@@ -190,7 +192,7 @@ def test_trouble_in_one_account_does_not_stop_the_others(planned, monkeypatch):
     monkeypatch.setattr(daily, "settle", broken)
     with pytest.raises(ValueError, match="kaputt"):                                    # reported, but only at the end
         daily.run(told.append)
-    assert planned == ["Volles Risiko", "Bot mit Gold", "Langfristig"] and any("Bot: ValueError: kaputt" in m for m in told)
+    assert planned == ["Volles Risiko", "Bot mit Gold", "Langfristig", "Nasdaq-Bot"] and any("Bot: ValueError: kaputt" in m for m in told)
     assert paper.load_state(strategies.RISK.account).day == "2026-03-06" and paper.load_state(strategies.BOT.account).day is None
 
 
@@ -198,5 +200,5 @@ def test_a_strategy_whose_orders_are_in_the_market_waits(planned, monkeypatch):
     monkeypatch.setattr(calendar, "last_session", lambda now=None: DAYS[0])             # nothing can be settled yet
     monkeypatch.setattr(calendar, "next_open", lambda now=None: DAYS[2])
     paper.place_orders("2026-03-03", [], "vorher", strategies.RISK.account)             # the second one has no orders
-    assert [s.name for s, _ in daily.run(lambda m: None)] == ["Volles Risiko", "Bot mit Gold", "Langfristig"]
+    assert [s.name for s, _ in daily.run(lambda m: None)] == ["Volles Risiko", "Bot mit Gold", "Langfristig", "Nasdaq-Bot"]
     assert len(paper.open_orders(strategies.BOT.account)) == 1

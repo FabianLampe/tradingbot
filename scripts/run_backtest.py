@@ -31,9 +31,14 @@ def table(results: dict[str, dict]) -> str:
                 out.append(f"{n:32s}{r['cagr']:9.1%}{r['vol']:12.1%}{r['sharpe']:16.2f}{r['maxdd']:17.1%}")
             z = s["luck"][label]
             out.append(f"Zufall: bei kaum merklich anderen Punktzahlen {z['low']:.1%} bis {z['high']:.1%}, im Mittel {z['mean']:.1%}")
-    out.append("\nTrefferquote der Rangliste (Korrelation mit der späteren Rendite, in %; t = Sicherheit)")
-    for label, q in s["signals"].items():                     # the same ranking for every strategy
-        out.append(f"{label}: " + ", ".join(f"{g} {v['ic'] * 100:+.2f} (t {v['t']:.1f})" for g, v in q.items()))
+    shown = []
+    for name, s in results.items():                           # most strategies follow the same ranking
+        if s["signals"] in shown:
+            continue
+        shown.append(s["signals"])
+        out.append(f"\nTrefferquote der Rangliste, der {name} folgt (Korrelation mit der späteren Rendite, in %; t = Sicherheit)")
+        for label, q in s["signals"].items():
+            out.append(f"{label}: " + ", ".join(f"{g} {v['ic'] * 100:+.2f} (t {v['t']:.1f})" for g, v in q.items()))
     return "\n".join(out)
 
 

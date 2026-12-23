@@ -167,6 +167,14 @@ def test_the_reason_for_leaving(long, now, fact, text):
     assert text in said and (said == text or not text.startswith("Rang"))
 
 
+def test_other_short_sellers_are_a_reason_to_leave():
+    fact = pd.Series({"quoted": True, "adv": 1e9, "vol": 0.01, "sold_short": 0.1, "cover": 3.0})
+    said = lambda long, a, b, x, y: review.why_closed(long, points(a, **{SELLERS: x}), points(b, **{SELLERS: y}), fact, [], Rules())
+    assert said(True, 5, 90, 0.9, 0.1) == "Rang von 5 auf 90 gefallen: mehr Leerverkäufe durch andere als am Anfang"
+    assert said(False, 1495, 1300, -0.9, -0.1) == "Rang von 1495 auf 1300 gestiegen: weniger Leerverkäufe durch andere als am Anfang"
+    assert "viele wetten gegen die Firma" in said(True, 5, 90, 0.9, -0.5)
+
+
 def test_the_check_shows_whether_forecasts_came_true(market, signal, ranking, monkeypatch):
     x = look(market, signal)
     came = panel.neutral(panel.forward_returns(market, review.HORIZON), x.beta, market.sector, x.ok)

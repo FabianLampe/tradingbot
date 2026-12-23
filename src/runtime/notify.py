@@ -11,7 +11,7 @@ from src.explain import losses
 from src.german import euro, percent
 from src.portfolio.strategies import Strategy
 from src.runtime import paper
-from src.runtime.daily import LABEL
+from src.runtime.daily import labels
 
 
 def configured() -> bool:
@@ -36,8 +36,9 @@ def orders_text(s: Strategy, plan: dict, most: int = 12) -> str:
     if o.empty:
         return head + "\nKeine Orders nötig, alles bleibt wie es ist."
     lines = [head, f"{len(o)} Orders, Marktrisiko {plan['market'].get('beta', 0):.2f}-fach".replace(".", ",")]
+    called = labels(s)
     for r in o.head(most).itertuples():
-        lines.append(f"{r.action}: {LABEL.get(r.symbol, r.symbol)} {euro(abs(r.value))}")
+        lines.append(f"{r.action}: {called.get(r.symbol, r.symbol)} {euro(abs(r.value))}")
     if len(o) > most:
         lines.append(f"… und {len(o) - most} weitere im Dashboard")
     lines += [f"⚠️ {w}" for w in plan.get("warnings", [])]
@@ -51,7 +52,7 @@ def account_text(s: Strategy) -> str:
     r = a.iloc[-1]
     start = a["equity"].iloc[0] / (1 + a["ret"].iloc[0])
     today = losses.settled(s.account).iloc[-1]
-    parts = [("Käufe", losses.LONG), ("Leerverkäufe", losses.SHORT), ("Gold", losses.METAL), ("Index", losses.INDEX)]
+    parts = [("Käufe", losses.LONG), ("Leerverkäufe", losses.SHORT), *((name, name) for name in losses.BESIDE.values()), ("Index", losses.INDEX)]
     won = [f"{name} {euro(today[part], True)}" for name, part in parts if part in today]
     return "\n".join([
         f"{s.name} am {pd.Timestamp(r['day']):%d.%m.%Y}: {euro(r['equity'])} ({percent(r['ret'])} heute)",

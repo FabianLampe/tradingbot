@@ -27,8 +27,8 @@ def test_the_parts_of_a_day_are_its_return(market, signal):
     d = simulator.simulate(market, score, ok, ivol, 260, 300, Costs(), Rules(), rf=np.zeros(len(market.days))).daily
     p = losses.played(d)
     np.testing.assert_allclose(p.sum(axis=1), d["ret"], atol=1e-12)
-    assert losses.METAL not in p and losses.SHORT in p                                 # only what the account really had
-    assert losses.SHORT not in losses.played(d.assign(short=0.0)) and losses.METAL in losses.played(d.assign(gold=0.01))
+    assert "Gold" not in p and losses.SHORT in p                                 # only what the account really had
+    assert losses.SHORT not in losses.played(d.assign(short=0.0)) and "Gold" in losses.played(d.assign(gold=0.01))
 
 
 def test_a_slump_goes_from_a_high_to_the_low_before_the_next_high():
@@ -85,7 +85,7 @@ def test_a_paper_account_is_taken_apart_to_the_cent(tmp_path):
     d, a = losses.settled(db), paper.table("account", db)
     np.testing.assert_allclose(d.sum(axis=1), a["equity"].diff().fillna(a["equity"][0] - 1000), atol=1e-9)
     assert held[0] == pytest.approx(412) and held[2] == 0
-    assert d[losses.METAL].tolist() == pytest.approx([412 - 404, held[1] - held[0] - 101, 0.01 * held[1]])
+    assert d["Gold"].tolist() == pytest.approx([412 - 404, held[1] - held[0] - 101, 0.01 * held[1]])
     assert d[losses.LONG].tolist() == pytest.approx([60, 0, 0]) and d[losses.SHORT].iloc[0] == pytest.approx(-10)
     p = losses.positions(db).set_index("symbol")
     assert set(p.index) == {"A", "B"} and p.at["A", "why"] == "A am 1. Tag" and p.at["A", "why_closed"] == "A am 2. Tag"

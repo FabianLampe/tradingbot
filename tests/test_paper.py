@@ -1,19 +1,20 @@
 import numpy as np
 import pytest
 
-from src.portfolio import simulator
+from src.portfolio import nasdaq, simulator
 from src.portfolio.builder import Costs, Rules
 from src.runtime import paper
 
 
-def _replay(market, signal, rules, costs, rate, start, stop, db=None, au=None):
-    """Let the paper account trade the simulator's plans; returns both equity curves. `au` = prices of gold."""
+def _replay(market, signal, rules, costs, rate, start, stop, db=None, legs=None, shorted=None):
+    """Let the paper account trade the simulator's plans; returns both equity curves. `legs` = prices of gold and Bitcoin,
+    `shorted` = part of each share that is sold short."""
     score, ok, ivol = signal
     rf = np.full(len(market.days), rate)
     plans = {}
     res = simulator.simulate(market, score, ok, ivol, start, stop, costs, rules, weekday=None, rf=rf,
-                             on_plan=lambda t, p: plans.__setitem__(t, p), gold_prices=au)
-    live = simulator.Planner(market, score, ok, ivol, rules, None, au)
+                             on_plan=lambda t, p: plans.__setitem__(t, p), legs=legs, shorted=shorted)
+    live = simulator.Planner(market, score, ok, ivol, rules, None, legs, None, shorted)
     state = paper.State(None, 1000.0)
     ao, ac = market.ao.astype(float), market.ac.astype(float)
     b = market.bench
@@ -23,20 +24,21 @@ def _replay(market, signal, rules, costs, rate, start, stop, db=None, au=None):
         want = {market.ids[j]: p.weights[j] * state.equity for j in np.flatnonzero(p.weights)}
         want[paper.CORE] = p.index[0] * state.equity
         want[paper.LEVERED] = p.index[1] / rules.lever * state.equity
-        if au is not None:                       # asked for exactly as the live bot does it
-            want[paper.GOLD] = live.in_gold(t, state.positions.get(paper.GOLD, 0.0) / state.equity) * state.equity
+        for e in live.extras:                    # asked for exactly as the live bot does it
+            want[e.symbol] = live.resized(t, e, state.positions.get(e.symbol, 0.0) / state.equity) * state.equity
         orders = [{"symbol": s, "value": want.get(s, 0.0) - state.positions.get(s, 0.0), "id": i}
                   for i, s in enumerate(sorted(set(want) | set(state.positions)))]
         orders = [o for o in orders if abs(o["value"]) > 1e-9]
         quotes = {s: paper.Quote(ac[t - 1, j], ao[t, j], ac[t, j], float(market.adv[t, j]))
                   for j, s in enumerate(market.ids)}
-        if au is not None:
-            quotes[paper.GOLD] = paper.Quote(au["ac"].iloc[t - 1], *au[["ao", "ac", "adv"]].iloc[t])
+        for x, p in (legs or {}).items():
+            quotes[x] = paper.Quote(p["ac"].iloc[t - 1], *p[["ao", "ac", "adv"]].iloc[t])
+        fees = None if shorted is None else dict(zip(market.ids, nasdaq.borrow_fee(shorted[t - 1], rules)))      # of the night before
         gone = {s for j, s in enumerate(market.ids) if not np.isfinite(ac[t, j])}
         nights = (market.days[t] - market.days[t - 1]).days if state.day else 0
         index = paper.Quote(b["ac"].iloc[t - 1], b["ao"].iloc[t], b["ac"].iloc[t])
         state, row, _ = paper.settle_day(state, str(market.days[t].date()), orders, quotes, index,
-                                         rate, nights, costs, rules, gone)
+                                         rate, nights, costs, rules, gone, None, fees)
         if db is not None:
             paper.book(state, row, [], db)
         at_open.append(row["at_open"])
@@ -125,6 +127,7 @@ def test_orders_and_trades_survive_a_restart(tmp_path):
     paper.place_orders("2024-01-02", [{"symbol": "B", "action": "Kaufen", "value": 50.0}], "jetzt", db)
     o = paper.open_orders(db)
     assert o["symbol"].tolist() == ["B"]                      # a new decision replaces the old one
+    assert o["shares"].dtype == paper.table("orders", db)["ref_price"].dtype == float           # not even one price on that day
     q = {"B": paper.Quote(10, 10, 11, 1e9)}
     st, row, fills = paper.settle_day(paper.load_state(db), "2024-01-02", o.to_dict("records"), q,
                                       paper.Quote(1, 1, 1), 0.0, 0, Costs(), Rules())

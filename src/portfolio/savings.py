@@ -19,7 +19,7 @@ def payments(days: pd.DatetimeIndex, stake: float, monthly: float) -> pd.Series:
 def invested(paid: pd.Series, daily: pd.DataFrame, lever: float) -> pd.Series:
     """The payments without the trading costs of putting them to work, at the average costs of the backtest.
     The costs of the first day are already part of its result."""
-    bought = daily["long_size"] + daily["short_size"] + daily["x1"] + daily["x2"] / lever + daily.get("gold_size", 0.0)
+    bought = daily["long_size"] + daily["short_size"] + daily["x1"] + daily["x2"] / lever + daily.get("gold_size", 0.0) + daily.get("bitcoin_size", 0.0)
     fee = bought * daily["cost"].sum() / daily["traded"].sum()
     fee.iloc[0] = 0.0
     return paid * (1 - fee)

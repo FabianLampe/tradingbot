@@ -10,10 +10,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from src.portfolio.nasdaq import BESIDE
 from src.runtime import paper
-from src.runtime.paper import GOLD
 
-INDEX, LONG, SHORT, METAL = "Index-Baustein", "Käufe", "Leerverkäufe", "Gold"
+INDEX, LONG, SHORT = "Index-Baustein", "Käufe", "Leerverkäufe"
 TRADING, INTEREST = "Handelskosten", "Zinsen und Gebühren"
 
 
@@ -27,17 +27,20 @@ def played(daily: pd.DataFrame) -> pd.DataFrame:
     """Backtest: what every part of the account won or lost per day, as a fraction of its value that morning.
     Together they are the return of the day."""
     none = pd.Series(0.0, daily.index)
-    return _used({INDEX: daily["core"], LONG: daily["long"], SHORT: daily["short"], METAL: daily.get("gold", none),
+    return _used({INDEX: daily["core"], LONG: daily["long"], SHORT: daily["short"],
+                  **{name: daily.get(name.lower(), none) for name in BESIDE.values()},
                   TRADING: -daily["cost"], INTEREST: -daily["financing"]})
 
 
 def settled(path: Path) -> pd.DataFrame:
     """Paper account: the same per settled day, in euros."""
     a, o = paper.table("account", path), paper.table("orders", path)
-    worth = a["positions_json"].map(lambda p: float(json.loads(p).get(GOLD, 0.0)))
-    filled = o[(o["symbol"] == GOLD) & (o["status"] == "ausgeführt")].groupby("trade_day")["fill_value"].sum()
-    metal = worth - worth.shift(fill_value=0.0) - a["day"].map(filled).fillna(0.0)      # the account counts it among the purchases
-    d = _used({INDEX: a["pnl_core"], LONG: a["pnl_long"] - metal, SHORT: a["pnl_short"], METAL: metal,
+    side = {}                                                # the account counts gold and Bitcoin among the purchases
+    for symbol, name in BESIDE.items():
+        worth = a["positions_json"].map(lambda p: float(json.loads(p).get(symbol, 0.0)))
+        filled = o[(o["symbol"] == symbol) & (o["status"] == "ausgeführt")].groupby("trade_day")["fill_value"].sum()
+        side[name] = worth - worth.shift(fill_value=0.0) - a["day"].map(filled).fillna(0.0)
+    d = _used({INDEX: a["pnl_core"], LONG: a["pnl_long"] - sum(side.values()), SHORT: a["pnl_short"], **side,
                TRADING: -a["cost"], INTEREST: -a["financing"]})
     return d.set_axis(pd.to_datetime(a["day"]), axis=0)
 
@@ -45,7 +48,7 @@ def settled(path: Path) -> pd.DataFrame:
 def positions(path: Path) -> pd.DataFrame:
     """Every position of a paper account with its result after trading costs and its reasons."""
     t, o = paper.table("trades", path), paper.table("orders", path)
-    t = t[~t["symbol"].isin([paper.CORE, paper.LEVERED, GOLD])]
+    t = t[~t["symbol"].isin([paper.CORE, paper.LEVERED, *BESIDE])]
     last = o.drop_duplicates(["symbol", "trade_day"], keep="last").set_index(["symbol", "trade_day"])["reason"]
     return pd.DataFrame({"symbol": t["symbol"], "long": t["side"] == "kauf", "opened": pd.to_datetime(t["opened"]),
                          "closed": pd.to_datetime(t["closed"]), "euro": t["pnl"], "move": t["pnl"] / t["invested"], "why": t["reason"],

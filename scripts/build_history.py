@@ -9,6 +9,8 @@ Quellen, alle offen und ohne Anmeldung:
   Kurse         Yahoo Finance, defeatbeta/yahoo-finance-data, FNSPID (auch verschwundene Firmen)
   Schlagzeilen  FNSPID 2009-2023, Yahoo Finance ab 2025, AlphaDojo ab 2025
   Behörde SEC   8-K-Meldungen (ZipLime/sec-8k-events), Bilanzen (companyfacts), Insiderhandel (Form 4)
+  Leerverkäufe  Börsenaufsicht FINRA, zwei Berichte im Monat seit Ende 2017
+  Bitcoin       Börse Bitstamp 2014-2024, danach der Fonds IBIT von Yahoo Finance
 """
 from __future__ import annotations
 
@@ -28,7 +30,7 @@ import requests  # noqa: E402
 
 import config  # noqa: E402
 from src import machine  # noqa: E402
-from src.data import (fundamentals, insiders, listings, names, news_archive, prices, refresh,  # noqa: E402
+from src.data import (bitcoin, fundamentals, insiders, listings, names, news_archive, prices, refresh,  # noqa: E402
                       sec_events, universe, us_universe)
 from src.features.text_encoder import encode_missing  # noqa: E402
 from src.runtime import jobs  # noqa: E402
@@ -217,6 +219,9 @@ def build(online: bool) -> None:
         listings.update()
         for w in refresh.update_all(everything=True):
             say(f"Achtung: {w}")
+        if not bitcoin.FILE.exists():
+            say("Bitcoin-Kurse vor dem ersten Fonds")
+            bitcoin.build()
     say("fertig. Weiter mit: python scripts/run_backtest.py")
 
 

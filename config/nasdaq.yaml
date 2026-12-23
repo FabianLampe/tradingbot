@@ -1,0 +1,36 @@
+# Einstellungen der fünften Strategie „Nasdaq-Bot“: wie „Bot mit Gold“, dazu drei Änderungen.
+#   1. Der Index-Baustein folgt dem Nasdaq-100 statt dem S&P 500.
+#   2. In die Rangliste fließt ein, wie viele Anleger gegen eine Aktie wetten (Leerverkäufe).
+#   3. Bitcoin kommt als kleines drittes Standbein dazu.
+# Festgelegt am 23.12.2026 an den Jahren 2015 bis 2025, BEVOR ihr letztes Jahr
+# (19.12.2025 bis 18.12.2026) zum ersten Mal gerechnet wurde.
+# Sie hat ein eigenes Übungskonto. Die anderen Strategien bleiben davon unberührt.
+
+# Marktrisiko wie bei „Bot mit Gold“, aber mit dem Nasdaq-100. Der schwankt stärker als der S&P 500.
+index: nasdaq
+risk_level: 3.0
+max_market_risk: 3.0
+
+# Leerverkäufe der anderen Anleger. Die Börsenaufsicht FINRA meldet sie zweimal im Monat.
+short_interest: 0.25       # Gewicht in der Rangliste, verglichen mit allen langsamen Signalen zusammen. 0 = egal
+max_short_interest: 0.20   # Aktien, die schon zu mehr als 20 % leerverkauft sind, verkauft der Bot nicht auch noch leer
+borrow_fee: 0.5            # Leihgebühr: 0,5 % im Jahr für jedes Prozent über 5 %, bei 20 % also 7,5 % im Jahr
+
+# Gold und Bitcoin, jeweils nur solange der Kurs über dem 200-Tage-Durchschnitt liegt. Beides wird ganz auf Kredit gekauft.
+gold_risk: 0.06            # so viel Schwankung im Jahr soll Gold zum Konto beitragen, 0 = kein Gold
+max_gold: 1.50             # höchstens dieser Anteil des Kontos
+bitcoin_risk: 0.03         # dasselbe für Bitcoin
+max_bitcoin: 0.50
+
+# Aktienauswahl: genau wie beim normalen Bot
+shares_per_side: 25
+min_share_of_picks: 0.30
+max_share_of_picks: 0.50
+max_short: 0.50
+short_risk: 0.08
+etf_lever: 3
+
+trade_weekday: null
+cfd_interest: 0.03
+cost_factor: 1.0
+start_capital: 1000

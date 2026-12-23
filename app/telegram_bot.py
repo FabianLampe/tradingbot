@@ -33,9 +33,9 @@ def holdings(s: Strategy) -> str:
     now = paper.load_state(s.account)
     if not now.positions:
         return f"{s.name}: Das Übungskonto hält noch nichts."
-    rows = sorted(now.positions.items(), key=lambda kv: -abs(kv[1]))
+    rows, called = sorted(now.positions.items(), key=lambda kv: -abs(kv[1])), daily.labels(s)
     return "\n".join([f"{s.name}, Stand {now.day}"] + [
-        f"{'Kauf' if v > 0 else 'Leer'}  {notify.LABEL.get(k, k)}  {euro(abs(v))}" for k, v in rows])
+        f"{'Kauf' if v > 0 else 'Leer'}  {called.get(k, k)}  {euro(abs(v))}" for k, v in rows])
 
 
 def everyone(text) -> str:

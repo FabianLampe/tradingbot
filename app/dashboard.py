@@ -25,8 +25,8 @@ from src.explain.reasons import WHAT  # noqa: E402
 from src.explain.review import LATER  # noqa: E402
 from src.features.text_rules import LABELS_DE, PATTERNS  # noqa: E402
 from src.german import euro, number, percent  # noqa: E402
-from src.model.ranking import FAST  # noqa: E402
-from src.portfolio import gold, savings, settings, strategies  # noqa: E402
+from src.model.ranking import FAST, SELLERS  # noqa: E402
+from src.portfolio import nasdaq, savings, settings, strategies  # noqa: E402
 from src.portfolio.backtest import OUT, UNSEEN_FROM  # noqa: E402
 from src.portfolio.builder import HORIZON  # noqa: E402
 from src.portfolio.strategies import Strategy  # noqa: E402
@@ -35,25 +35,31 @@ from src.runtime.daily import LIVE, active, history  # noqa: E402
 from src.runtime.paper import CORE, LEVERED  # noqa: E402
 
 DAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
-TICKER = {CORE: "ETF 1×", LEVERED: "ETF 3×", gold.SYMBOL: gold.NAME}
+TICKER = {CORE: "ETF 1×", LEVERED: "ETF 3×", **nasdaq.BESIDE}
 NOTE = {2: "▲▲ klar gut", 1: "▲ eher gut", 0: "● neutral", -1: "▼ eher schlecht", -2: "▼▼ klar schlecht"}
 SHORT = "Leerverkäufe"
 BAD_NEWS = "wegen schlechter Nachrichten"
 IDEA = {strategies.BOT.name: "Viele kleine Positionen, Käufe und Leerverkäufe",
         strategies.RISK.name: "Wenige große Einsätze, bis zu alles in einer Aktie",
         strategies.GOLD.name: "Wie der Bot, dazu mehr Marktrisiko und Gold",
-        strategies.HOLD.name: "Aktien über Monate halten, bei schlechten Nachrichten verkaufen"}
+        strategies.HOLD.name: "Aktien über Monate halten, bei schlechten Nachrichten verkaufen",
+        strategies.NASDAQ.name: "Wie Bot mit Gold, aber mit Nasdaq-100 und etwas Bitcoin"}
 WITH = {strategies.BOT.name: "mit dem Bot", strategies.RISK.name: "mit vollem Risiko", strategies.GOLD.name: "mit dem Bot und Gold",
-        strategies.HOLD.name: "mit langfristigen Aktien"}
+        strategies.HOLD.name: "mit langfristigen Aktien", strategies.NASDAQ.name: "mit dem Nasdaq-Bot"}
 # what was new to the untouched year, besides the ranking
 NEW = {strategies.RISK.name: "war nur die Regel für die Einsätze", strategies.GOLD.name: "waren nur das höhere Marktrisiko und das Gold",
-       strategies.HOLD.name: "waren nur die Regeln zum Halten und Verkaufen"}
+       strategies.HOLD.name: "waren nur die Regeln zum Halten und Verkaufen",
+       strategies.NASDAQ.name: "waren nur der Nasdaq-100, die Daten zu Leerverkäufen und der Bitcoin"}
 # what was corrected after that year had been calculated for the first time
 AFTERWARDS = {strategies.BOT.name: "wurden fünf Fehler in den Daten berichtigt",
               strategies.HOLD.name: "wurden Schlagzeilen über andere Firmen aussortiert"}
+# what makes the years of the backtest look too good, beyond that the rules were developed there
+FLATTERED = {strategies.NASDAQ.name: "Nasdaq-100 und Bitcoin gehörten in diesen Jahren zu den größten Gewinnern. Ausgesucht wurden sie erst im "
+                                     "Nachhinein, das schönt die Zahlen zusätzlich. Von 2000 bis 2002 verlor der Nasdaq-100 mehr als 80 %."}
 COLOR = {strategies.BOT.name: "blue", strategies.RISK.name: "orange", strategies.GOLD.name: "gold", strategies.HOLD.name: "plum",
-         strategies.SONNET.name: "aqua",
-         "S&P 500": "grey"}                        # the same on every page
+         strategies.NASDAQ.name: "violet", strategies.SONNET.name: "aqua", "S&P 500": "grey"}                 # the same on every page
+# yearly swing of an index: calm below the first number, a lot above the second (on as many days for both)
+SWING = {"SPY": (0.14, 0.20), "QQQ": (0.19, 0.27)}
 ALL_IN = "Immer alles in die beste Aktie"          # variant of the backtest
 EVERY = "2015 bis 2025"                            # all years in which the rules were developed
 
@@ -79,7 +85,7 @@ def chosen() -> Strategy:
 
 def ranking() -> pd.DataFrame | None:
     """Today's ranking; `weight` = part of the chosen account in each share."""
-    r = load(LIVE / "ranking.parquet")
+    r = load(LIVE / chosen().ranking)
     return None if r is None else r.assign(weight=r.get(chosen().share, 0.0))
 
 
@@ -92,9 +98,20 @@ def result(s: Strategy, name: str):
     return load(OUT / s.results / name)
 
 
+def about_ranking(s: Strategy, name: str):
+    """What the backtest says about the ranking a strategy follows: its own one, or the one most of them share."""
+    own = result(s, name)
+    return load(OUT / name) if own is None else own
+
+
 @st.cache_data(show_spinner=False, ttl=3600)
-def company_names() -> dict[str, str]:
-    return names.table() | {CORE: "S&P-500-ETF", LEVERED: "S&P-500-ETF mit 3-fachem Hebel", gold.SYMBOL: "Gold, auf Kredit gekauft"}
+def _names() -> dict[str, str]:
+    return names.table()
+
+
+def company_names(s: Strategy | None = None) -> dict[str, str]:
+    etf = nasdaq.etf(settings.load((s or chosen()).config).rules)
+    return _names() | {CORE: etf, LEVERED: f"{etf} mit 3-fachem Hebel"} | {x: f"{n}, auf Kredit gekauft" for x, n in nasdaq.BESIDE.items()}
 
 
 def plain(text: str) -> str:
@@ -186,17 +203,18 @@ def page_today() -> None:
 
     a, m = paper.table("account", who.account), d["market"]
     s = paper.load_state(who.account, capital(who))
-    c = st.columns(6 if rules.gold else 5)
+    index, beside = nasdaq.INDEXES[rules.index], {e.name: m[e.key] for e in rules.extras if e.swing}            # gold and Bitcoin
+    c = st.columns(6 if beside else 5)
     c[0].metric("Übungskonto", euro(s.equity), percent(a["ret"].iloc[-1]) + " am letzten Tag" if len(a) else None)
     if len(a):
         own = s.equity / start_equity(a) - 1
-        c[1].metric("Seit Start", percent(own), f"{percent(own - (s.benchmark - 1))} gegenüber S&P 500")
+        c[1].metric("Seit Start", percent(own), f"{percent(own - (s.benchmark - 1))} zum S&P 500", help="Darunter steht der Abstand zum S&P 500 in derselben Zeit.")
     else:
         c[1].metric("Seit Start", "–", help="Das Konto startet mit der nächsten Eröffnung.")
     c[2].metric("Marktrisiko", f"{m['beta']:.2f}-fach".replace(".", ","),
-                help="1,00-fach = das Konto schwankt mit dem Markt wie der S&P 500.")
+                help=f"1,00-fach = das Konto schwankt mit dem Markt wie der {index}.")
     part = paper.planned(who.account, capital(who))
-    loan = sum(v for x, v in part.items() if x != gold.SYMBOL) - 1
+    loan = sum(v for x, v in part.items() if x not in nasdaq.BESIDE) - 1
     c[3].metric("Gekaufte Aktien", percent(m["long"], False, 0), f"{percent(loan, False, 0)} auf Kredit" if loan > 0.005 else None,
                 delta_color="off", delta_arrow="off")
     if rules.bet:
@@ -211,13 +229,17 @@ def page_today() -> None:
         c[4].metric("Im Schnitt gehalten", f"{number(age)} Tag{'' if round(age) == 1 else 'e'}" if len(held) else "–", help="So lange liegen die Aktien schon im Depot.")
     else:
         c[4].metric("Leerverkaufte Aktien", percent(m["short"], False, 0))
-    if rules.gold:
-        c[5].metric("Gold", percent(m["gold"], False, 0), "auf Kredit" if m["gold"] else "im Abwärtstrend", delta_color="off", delta_arrow="off",
-                    help="Der Bot hält Gold nur, solange der Kurs über seinem 200-Tage-Schnitt liegt.")
+    if beside:
+        called = " und ".join(beside)
+        c[5].metric(called, percent(sum(beside.values()), False, 0),
+                    "im Abwärtstrend" if not any(beside.values()) else "auf Kredit" if len(beside) == 1 else
+                    ", ".join(f"{n} {percent(v, False, 0)}" for n, v in beside.items()), delta_color="off", delta_arrow="off",
+                    help=f"Auf Kredit gekauft. Der Bot hält {called} nur, solange der Kurs über seinem 200-Tage-Schnitt liegt.")
 
     trend = "über" if m["above_trend"] else "unter"
-    mood = "ruhig" if m["index_vol"] < 0.14 else "normal" if m["index_vol"] < 0.2 else "stark"
-    st.markdown(f"**Marktlage:** Der S&P 500 liegt {trend} seinem 200-Tage-Schnitt und schwankt {mood} "
+    calm, wild = SWING[rules.index]
+    mood = "ruhig" if m["index_vol"] < calm else "normal" if m["index_vol"] < wild else "stark"
+    st.markdown(f"**Marktlage:** Der {index} liegt {trend} seinem 200-Tage-Schnitt und schwankt {mood} "
                 f"({percent(m['index_vol'], False, 0)} im Jahr). Der Bot trägt deshalb das "
                 f"{str(round(m['market'], 2)).replace('.', ',')}-Fache des normalen Marktrisikos.")
     if rules.bet:
@@ -236,12 +258,13 @@ def page_today() -> None:
     core = o["symbol"].isin(TICKER)
     o = o.assign(name=[called.get(x, x) for x in o["symbol"]], symbol=[TICKER.get(x, x) for x in o["symbol"]],
                  euro=o["value"].abs(), shares=o["shares"].round(3), ki=[NOTE.get(ki["score"].get(x), "") for x in o["symbol"]])
+    more = [n for n in nasdaq.BESIDE.values() if o["symbol"].eq(n).any()]
     groups = {"Kaufen": o[~core & (o["value"] > 0) & o["action"].isin(["Kaufen", "Aufstocken", "Drehen auf Kauf"])],
               "Leerverkaufen (verdient, wenn der Kurs fällt)":
                   o[~core & (o["value"] < 0) & o["action"].str.contains("Leer")],
               "Schließen oder verkleinern":
                   o[~core & o["action"].isin(["Verkaufen", "Zurückkaufen", "Verkleinern", "Leerverkauf verkleinern"])],
-              "Index und Gold" if o["symbol"].eq(gold.NAME).any() else "Index-Baustein": o[core]}
+              {0: "Index-Baustein", 1: "Index und " + "".join(more), 2: "Index, " + " und ".join(more)}[len(more)]: o[core]}
     for title, g in groups.items():
         if g.empty:
             continue
@@ -283,9 +306,9 @@ def holdings(who: Strategy) -> None:
     st.subheader("Woher das Ergebnis kommt")
     charts.show(charts.bars(list(total.index), list(total), [f"{k}: {euro(v, True)}" for k, v in total.items()],
                             unit=" €", digits=2), "parts")
-    now = t[t["closed"].isna()].drop_duplicates("symbol", keep="last").set_index("symbol")
+    now, called = t[t["closed"].isna()].drop_duplicates("symbol", keep="last").set_index("symbol"), company_names(who)
     rows = pd.DataFrame([{
-        "symbol": TICKER.get(x, x), "name": company_names().get(x, x),
+        "symbol": TICKER.get(x, x), "name": called.get(x, x),
         "side": "Kauf" if v > 0 else "Leer", "value": abs(v), "share": abs(v) / s.equity,
         "pnl": now["pnl"].get(x, np.nan), "ret": now["pnl"].get(x, np.nan) / now["invested"].get(x, np.nan),
         "opened": now["opened"].get(x), "rank": info["rank"].get(x) if len(info) else None,
@@ -324,7 +347,11 @@ def holdings(who: Strategy) -> None:
 
 def pick_company(ranked: pd.DataFrame, key: str) -> str:
     label = dict(zip(ranked["symbol"], ranked["symbol"] + " – " + ranked["name"] + " (Rang " + ranked["rank"].astype(str) + ")"))
-    return st.selectbox("Aktie", list(label), format_func=label.get, key=key)
+    box, last = f"{key}_{chosen().ranking}", st.session_state.get(f"last_{key}")          # a new box if the ranks in it change
+    if box not in st.session_state and last in label:
+        st.session_state[box] = last
+    st.session_state[f"last_{key}"] = st.selectbox("Aktie", list(label), format_func=label.get, key=box)
+    return st.session_state[f"last_{key}"]
 
 
 def headline_table(n: pd.DataFrame, key: str, height: int | str = "auto") -> None:
@@ -370,9 +397,10 @@ def page_company() -> None:
         called = company_names()
         st.dataframe(pd.DataFrame({"Kürzel": l["neighbour"], "Firma": [called.get(x, x) for x in l["neighbour"]],
                                    "Stärke": l["weight"], "1 Monat": l["day_21"]}), hide_index=True,
-                     column_config={"Stärke": st.column_config.ProgressColumn(format="percent", min_value=0,
+                     column_config={"Kürzel": st.column_config.TextColumn(width=60), "Firma": st.column_config.TextColumn(width=135),
+                                    "Stärke": st.column_config.ProgressColumn(format="percent", min_value=0, width=115,
                                                                               max_value=float(links["weight"].quantile(0.99))),
-                                    "1 Monat": st.column_config.NumberColumn(format="percent")})
+                                    "1 Monat": st.column_config.NumberColumn(format="percent", width=70)})
         ki = opinions()
         if sym in ki.index:
             why, _, risk = str(ki["text"][sym]).partition("\n")
@@ -526,7 +554,7 @@ def page_result() -> None:
             f"**Ehrlich gelesen:** Im einzigen Jahr, das für die Entwicklung tabu war, machte {'der Bot' if who.name == 'Bot' else '„' + who.name + '“'} "
             f"beim einmaligen Schlusstest **{percent(look[who.name])}**, der S&P 500 **{percent(look['S&P 500'])}**.{corrected(who)} Von 2015 bis 2025 waren es "
             f"{percent(dev[who.name]['cagr'])} gegen {percent(dev['S&P 500']['cagr'])} im Jahr. An diesen Jahren wurden die Regeln aber "
-            "entwickelt, die Zahl ist also geschönt.")
+            "entwickelt, die Zahl ist also geschönt. " + FLATTERED.get(who.name, ""))
         z, z_dev = s["luck"][unseen], s["luck"]["Entwicklung 2015-2025"]
         st.caption(("Die Rangliste war in diesem Jahr vorher schon mit dem normalen Bot geprüft worden, neu " + NEW[who.name] + ". "
                     if who.name in NEW else "")
@@ -541,7 +569,7 @@ def page_result() -> None:
     st.caption("Alle Kosten eingerechnet (Spanne, Zinsen, ETF-Gebühren), aber keine Steuern und keine Währungsschwankung. "
                "Gleicher Abstand auf der Achse bedeutet gleiche prozentuale Veränderung.")
     st.subheader("Verlust seit dem letzten Höchststand")
-    charts.show(charts.lines(growth / growth.cummax() - 1, style, 260, percent=True), "dd")
+    charts.show(charts.lines(growth / growth.cummax() - 1, {x: style[x] for x in ("S&P 500", who.name)}, 260, percent=True), "dd")
     st.subheader("Einzelne Jahre")
     y = (1 + both).groupby(both.index.year).prod() - 1
     pct = {c: st.column_config.NumberColumn(format="percent") for c in y.columns}
@@ -639,15 +667,17 @@ def right_moment(sold: pd.DataFrame) -> None:
 def page_review() -> None:
     who = chosen()
     bold = who.name == strategies.RISK.name
-    longterm = settings.load(who.config).rules.own > 0
+    rules = settings.load(who.config).rules
+    longterm, index, etf = rules.own > 0, nasdaq.INDEXES[rules.index], nasdaq.etf(rules)
     st.title(f"Dein Gewinn {WITH[who.name]} seit 2015")
     t, r, daily, held, gains = (result(who, f"{x}.parquet") for x in ("trades", "returns", "daily", "portfolio", "gains"))
-    f = load(OUT / "forecast.parquet")
+    f = about_ranking(who, "forecast.parquet")
     if any(x is None for x in (t, f, r, daily, held, gains)):
         st.info("Noch keine Rückrechnung vorhanden: `python scripts/run_backtest.py`")
         return
     text = ("**Zurückgerechnet, kein echtes Geld.** Der heutige Bot entscheidet hier an jedem Tag nur mit dem, was damals um 08:30 Uhr "
-            "New Yorker Zeit öffentlich war. Entwickelt wurde er aber an den Jahren 2015 bis 2025, das Ergebnis ist also geschönt.")
+            "New Yorker Zeit öffentlich war. Entwickelt wurde er aber an den Jahren 2015 bis 2025, das Ergebnis ist also geschönt. "
+            + FLATTERED.get(who.name, ""))
     if who.first_look:
         text += (f" Im einzigen Jahr, das {'er' if who.name == strategies.BOT.name else 'diese Regel'} nicht kannte, machte er **{percent(who.first_look[who.name])}**, "
                  f"der S&P 500 **{percent(who.first_look['S&P 500'])}**.{corrected(who)}")
@@ -716,28 +746,28 @@ def page_review() -> None:
     h = held[held["date"] == last].drop(columns="gain")
     h = h.assign(value=h["value"] * own.iloc[-1], acts_like=h["acts_like"] * own.iloc[-1])
     h = h.join(gains[gains["since"] <= last].groupby(["symbol", "opened"])["gain"].sum(), on=["symbol", "opened"])
-    kind = h.groupby("kind")["value"].agg(["sum", "size"]).reindex(["Kauf", "ETF", "Bargeld", "Leerverkauf", "Gold"], fill_value=0)
-    cash, metal = kind["sum"]["Bargeld"], kind["sum"]["Gold"]
-    k = st.columns(5 if metal else 4)
+    kind = h.groupby("kind")["value"].agg(["sum", "size"]).reindex(["Kauf", "ETF", "Bargeld", "Leerverkauf", *nasdaq.BESIDE.values()], fill_value=0)
+    cash, beside = kind["sum"]["Bargeld"], {n: v for n in nasdaq.BESIDE.values() if (v := kind["sum"][n])}
+    k = st.columns(4 + len(beside))
     k[0].metric("1 gekaufte Aktie" if kind["size"]["Kauf"] == 1 else f"{kind['size']['Kauf']} gekaufte Aktien", money(kind["sum"]["Kauf"]))
-    k[1].metric("S&P-500-ETFs", money(kind["sum"]["ETF"]), help="Meist der ETF mit 3-fachem Hebel")
+    k[1].metric(f"{etf}s", money(kind["sum"]["ETF"]), help="Meist der ETF mit 3-fachem Hebel")
     k[2].metric("Bargeld" if cash >= 0 else "Kredit", money(cash))
     if shorts:
         k[3].metric(f"{kind['size']['Leerverkauf']} leerverkaufte Aktien", money(kind["sum"]["Leerverkauf"]))
-    if metal:
-        k[4].metric("Gold", money(metal))
+    for c, (n, v) in zip(k[4:], beside.items()):
+        c.metric(n, money(v))
     st.caption(f"Zusammen {money(h['value'].sum())}. "
                + ("Leerverkäufe zählen als Schuld, weil der Bot die geliehenen Aktien zurückkaufen muss. "
                   "Das Geld aus ihrem Verkauf steckt im Bargeld. " if shorts else "")
-               + ("Das Gold ist ganz auf Kredit gekauft, die Zinsen sind abgezogen. " if metal else
+               + (f"{' und '.join(beside)} {'sind' if len(beside) > 1 else 'ist'} ganz auf Kredit gekauft, die Zinsen sind abgezogen. " if beside else
                   "Der Kredit bringt den Index-Baustein auf sein Ziel, die Zinsen sind abgezogen. " if cash < 0 else "")
-               + f"Durch den Hebel wirken die ETFs wie {money(h.loc[h['kind'] == 'ETF', 'acts_like'].sum())} im S&P 500.")
+               + f"Durch den Hebel wirken die ETFs wie {money(h.loc[h['kind'] == 'ETF', 'acts_like'].sum())} im {index}.")
     d = h[h["symbol"].notna()]
     d = d.assign(size=d["value"].abs(), side=np.where(d["kind"] == "Kauf", "Kauf", "Leer")).sort_values(["side", "size"], ascending=[True, False])
     show = pd.DataFrame({"share": d["symbol"] + " – " + d["name"], "side": d["side"], "value": d["size"].round(2), "part": d["size"] / end[who.name],
                          "gain": d["gain"].round(2) + 0.0, "opened": d["opened"], "move": d["move"], "why": d["why"]})
-    st.dataframe(show if shorts else show.drop(columns="side"), hide_index=True, height=500 if len(show) > 6 else "content",
-                 row_height=90 if bold else 70, column_config={
+    st.dataframe(show if shorts else show.drop(columns="side"), hide_index=True, height=620 if len(show) > 6 else "content",
+                 row_height=fit((show["why"], 360 if shorts else 410)), column_config={
         "share": st.column_config.TextColumn("Aktie", width=190), "side": st.column_config.TextColumn("Art", width=50),
         "value": st.column_config.NumberColumn("Wert", format="euro", width=80),
         "part": st.column_config.NumberColumn("Anteil", format="percent", width=65, help="Anteil am ganzen Konto"),
@@ -767,18 +797,18 @@ def page_review() -> None:
         y = pd.DataFrame({
             "Eingezahlt": y[level].map(money), "Endstand": y[who.name].map(money),
             "Gewinn": (so_far - so_far.shift(fill_value=0.0)).map(lambda v: money(v, True)),
-            **{x: year[x].map(percent) for x in (*(s.name for s in strategies.ALL if s.name in year), "S&P 500")},
+            **{x: year[x].map(percent) for x in (who.name, "S&P 500")},                     # the others: page Ergebnis
             "Käufe vor allem wegen": buys["main"].agg(reasons),
             **({"Leerverkäufe vor allem wegen": short.groupby(short["opened"].dt.year)["main"].agg(reasons)} if shorts else
                {"Größte Einsätze": buys[["symbol", "most"]].apply(largest)}),
             "Marktrisiko": daily["market"].groupby(daily.index.year).mean().map(lambda v: number(v, 1) + "-fach")})
         note = {"Eingezahlt": "Alle Einzahlungen bis zum Jahresende", "Gewinn": "Nur in diesem Jahr",
                 "Größte Einsätze": "So viel vom Konto steckte höchstens in der Aktie",
-                "Marktrisiko": "Durchschnitt. Bei 1-fach schwankt das Konto wie der S&P 500."}
+                "Marktrisiko": f"Durchschnitt. Bei 1-fach schwankt das Konto wie der {index}."}
         wide = [x for x in y.columns if "wegen" in x or "Einsätze" in x]
         st.dataframe(y.rename_axis("Jahr"), height="content", column_config={
             x: st.column_config.TextColumn(alignment="left" if x in wide else "right", help=note.get(x),
-                                           width=190 if x in wide else 94 if x in IDEA and x != strategies.BOT.name else 74)
+                                           width=(235 if shorts else 300) if x in wide else 94 if x in IDEA else 80)
             for x in y.columns})
         st.caption(f"2025 bis zum {last:%d.%m.}, danach beginnt das Testjahr.")
 
@@ -855,7 +885,7 @@ def page_review() -> None:
                          "why": d["why"], "closed": d["closed"], "why_closed": d["why_closed"], "forecast": d["forecast"].astype(float),
                          "move": d["move"], "gain": d["euro"].round(2) + 0.0}).drop(columns=["most"] if shorts else ["side", "forecast"])
     wide = {"why": 250, "why_closed": 287} if longterm else {"why": 240 if shorts else 312, "why_closed": 225}
-    st.dataframe(show, hide_index=True, height=620, row_height=106 if shorts else 126, placeholder="hält noch", column_config={
+    st.dataframe(show, hide_index=True, height=620, row_height=fit(*((show[x], w) for x, w in wide.items())), placeholder="hält noch", column_config={
         "share": st.column_config.TextColumn("Aktie", width=110), "side": st.column_config.TextColumn("Art", width=50),
         "most": st.column_config.NumberColumn("Einsatz", format="percent", width=62, help="So viel vom Konto steckte höchstens in der Aktie. "
                                               "Über 100 % sind möglich, wenn sie schneller stieg als das Konto."),
@@ -884,13 +914,13 @@ def page_review() -> None:
 
     st.subheader("Wie viel Marktrisiko, und warum")
     if "market" in daily:
-        charts.show(charts.exposure(daily), "exposure")
+        charts.show(charts.exposure(daily, index), "exposure")
         st.caption(("Den größten Teil des Ergebnisses macht der Index-Baustein. " if parts[losses.INDEX] > parts[losses.LONG] else "")
-                   + "Schwankt der S&P 500 stärker, nimmt der Bot Hebel heraus. "
+                   + f"Schwankt der {index} stärker, nimmt der Bot Hebel heraus. "
                    "Fällt der Index unter seinen 200-Tage-Schnitt (grau), halbiert er das Risiko noch einmal.")
 
 
-OF = {losses.INDEX: "dem Index-Baustein", losses.LONG: "den Käufen", losses.SHORT: "den Leerverkäufen", losses.METAL: "dem Gold",
+OF = {losses.INDEX: "dem Index-Baustein", losses.LONG: "den Käufen", losses.SHORT: "den Leerverkäufen", "Gold": "dem Gold", "Bitcoin": "dem Bitcoin",
       losses.TRADING: "den Handelskosten", losses.INTEREST: "den Zinsen und Gebühren"}
 
 
@@ -959,7 +989,7 @@ def page_losses() -> None:
     charts.show(charts.sides(d, say, [f"{n}<br>{span_name} mit Verlust zusammen {say(r['lost'])}<br>{span_name} mit Gewinn zusammen {say(r['won'])}"
                                       for n, r in d.iterrows()]), "sides")
     st.caption(f"Rot sind alle {span_name} mit Verlust zusammengezählt, Blau alle {span_name} mit Gewinn. "
-               "Der Index-Baustein sind die S&P-500-ETFs, meist mit 3-fachem Hebel. Zinsen und Gebühren sind der Preis für Hebel und Kredit.")
+               f"Der Index-Baustein sind die {nasdaq.etf(settings.load(who.config).rules)}s, meist mit 3-fachem Hebel. Zinsen und Gebühren sind der Preis für Hebel und Kredit.")
 
     st.subheader("Die größten Einbrüche, und was schuld war")
     s = losses.slumps(parts, least=least)
@@ -1038,12 +1068,13 @@ def page_losses() -> None:
 
 def page_learned() -> None:
     st.title("Was die KI gelernt hat")
-    s, trust = load(OUT / "summary.json"), load(LIVE / "trust.parquet")
+    s, trust = result(chosen(), "summary.json"), load(LIVE / "trust.parquet")
     trust = load(OUT / "trust.parquet") if trust is None else trust
     if s is None or trust is None:
         need_plan()
     st.markdown("Der Bot startet mit elf Gruppen von Signalen, die die Finanzforschung schon lange kennt. Jedes Quartal prüft er, "
-                "wie gut jedes Signal bisher wirklich war. Was funktioniert, zählt bis zu doppelt. Was versagt, wird abgeschaltet.")
+                "wie gut jedes Signal bisher wirklich war. Was funktioniert, zählt bis zu doppelt. Was versagt, wird abgeschaltet."
+                + (f" Dazu kommt beim {chosen().name} die Gruppe „{SELLERS}“ mit einem festen Gewicht." if SELLERS in s["signals"]["Gesamt"] else ""))
     g = trust[trust["signal"] == ""]
     now = g[g["date"] == g["date"].max()].set_index("group")["trust"]
     st.subheader("Wie gut jede Gruppe vorhersagt")
@@ -1128,7 +1159,7 @@ def page_sonnet() -> None:
     o = paper.open_orders(who.account)
     if len(o):
         st.markdown(f"**Orders für die Eröffnung am {day_name(plan['trade_day'])}.** {plain(plan['why'])}")
-        called = company_names()
+        called = company_names(who)
         o = o.assign(name=[called.get(x, x) for x in o["symbol"]], symbol=[TICKER.get(x, x) for x in o["symbol"]], euro=o["value"].abs())
         st.dataframe(o[["symbol", "name", "action", "euro", "reason"]], hide_index=True, height="content", row_height=66, column_config={
             "symbol": st.column_config.TextColumn("Kürzel", width=70), "name": st.column_config.TextColumn("Firma", width=170),
