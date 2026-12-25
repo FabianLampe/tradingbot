@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.data import calendar, fundamentals, price_archive, prices
+from src.data import calendar, fundamentals, price_archive, prices, refresh
 from src.features import fundamental_features, panel
 from src.storage import db
 
@@ -51,6 +51,26 @@ def test_a_dividend_changes_only_the_adjusted_price():
     both = prices.merge_history(old, new)
     assert both["close"].tolist() == [100, 100, 100, 100, 98]
     assert both["adj_close"].tolist() == [98] * 5
+
+
+def test_a_day_yahoo_forgets_stays_stored():
+    """On 2026-12-23 Yahoo had lost all prices of the day before, and the stored ones were overwritten."""
+    d = pd.bdate_range("2024-01-01", periods=6)
+    old = _frame(d[:5], [100, 101, 102, 103, 104])
+    last_gone = prices.merge_history(old, _frame(d[2:4], [102, 103]), fill=True)
+    assert last_gone["close"].tolist() == [100, 101, 102, 103, 104]
+    middle_gone = prices.merge_history(old, _frame(d[[2, 3, 5]], [10.2, 10.3, 10.5]), fill=True)      # and a 10:1 split
+    assert middle_gone.index.equals(d) and middle_gone["close"].round(3).tolist() == [10.0, 10.1, 10.2, 10.3, 10.4, 10.5]
+
+
+def test_a_hole_in_the_last_days_is_noticed():
+    d = calendar.trading_days(pd.Timestamp("2026-12-01"), pd.Timestamp("2026-12-23"))
+    hole, new = d[d != "2026-12-22"], d[-1:]
+    want = pd.Timestamp("2026-12-23")
+    assert refresh.missing_days({"SPY": d, "A": d, "NEW": new}, want) == []
+    assert refresh.missing_days({"SPY": hole, "A": hole}, want) == [pd.Timestamp("2026-12-22")]
+    assert refresh.missing_days({"SPY": d, "A": hole, "B": hole}, want) == [pd.Timestamp("2026-12-22")]
+    assert refresh.missing_days({"SPY": d, **{str(i): d for i in range(20)}, "A": hole}, want) == []      # a single share may lack one
 
 
 def test_histories_without_overlap_are_reloaded():

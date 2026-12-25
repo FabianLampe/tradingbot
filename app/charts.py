@@ -215,6 +215,33 @@ def trades(close: pd.Series, t: pd.DataFrame) -> go.Figure:
     return f
 
 
+def candles(d: pd.DataFrame, marks: pd.DataFrame, within_day: bool) -> go.Figure:
+    """Prices of one share with a mark at every trade. `d`: open, high, low, close. `marks`: at, price, up (bought),
+    out (the position was closed with it), text, why."""
+    c = colors()
+    f = _base(430, showlegend=False)
+    form = "%H:%M" if within_day else "%d.%m.%Y"
+    hover = [f"<b>{t.strftime(form)}{' Uhr' if within_day else ''}</b><br>" + "<br>".join(
+        f"{n} {v:,.2f} $".replace(",", "X").replace(".", ",").replace("X", ".") for n, v in zip(("Anfang", "Hoch", "Tief", "Ende"), r))
+        for t, r in zip(d.index, d[["open", "high", "low", "close"]].to_numpy())]
+    f.add_candlestick(x=d.index, open=d["open"], high=d["high"], low=d["low"], close=d["close"], text=hover, hoverinfo="text",
+                      increasing=dict(line=dict(color=c["blue"], width=1), fillcolor=c["blue"]),
+                      decreasing=dict(line=dict(color=c["red"], width=1), fillcolor=c["red"]))
+    lo, hi = float(d["low"].min()), float(d["high"].max())
+    for m in marks.itertuples():
+        f.add_scatter(x=[m.at], y=[m.price], mode="markers", customdata=[f"<b>{m.text}</b><br>{_wrap(m.why)}"],
+                      hovertemplate="%{customdata}<extra></extra>",
+                      marker=dict(symbol="square", size=13, color=c["surface"], line=dict(color=c["ink"], width=3)) if m.out else
+                      dict(symbol="triangle-up" if m.up else "triangle-down", size=16, color=c["gold"], line=dict(color=c["surface"], width=2)))
+        f.add_annotation(x=m.at, y=m.price, text=f"<b>{m.text}</b>", showarrow=True, arrowhead=0, arrowwidth=1, arrowcolor=c["soft"], ax=50,
+                         ay=-45 if m.price < (lo + hi) / 2 else 45, xanchor="left", font=dict(color=c["ink"]), bgcolor=c["surface"], borderpad=3)
+    f.update_xaxes(rangeslider_visible=False, tickformat="%H:%M" if within_day else "%d.%m.")
+    if not within_day:
+        f.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])])
+    f.update_yaxes(tickformat=",.0f" if hi - lo > 8 else ",.2f", ticksuffix=" $")
+    return f
+
+
 def heat(d: pd.DataFrame, top: float, height: int, hover: str) -> go.Figure:
     """Rows = names, columns = dates, darker = more."""
     c = colors()

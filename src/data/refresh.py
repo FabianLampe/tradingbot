@@ -56,6 +56,19 @@ def live_symbols(everything: bool = False, extra: tuple[str, ...] = ()) -> list[
     return list(dict.fromkeys([*chosen, *(s for s in extra if s in a.index)]))
 
 
+def missing_days(stored: dict[str, pd.DatetimeIndex], want: pd.Timestamp) -> list[pd.Timestamp]:
+    """Trading days of the last two weeks without a price of SPY or of more than 10 % of the shares.
+
+    `stored` holds the days with a price per symbol. Shares that started later are not counted.
+    """
+    out = []
+    for day in calendar.trading_days(want - pd.Timedelta(days=14), want):
+        there = [day in d for d in stored.values() if len(d) and d[0] <= day]
+        if day not in stored.get("SPY", []) or sum(there) < 0.90 * len(there):
+            out.append(day)
+    return out
+
+
 def update_prices(symbols: list[str], log=print) -> None:
     """Fetch prices and make sure that they really are up to date."""
     prices.refresh(FUNDS + symbols)
@@ -69,6 +82,9 @@ def update_prices(symbols: list[str], log=print) -> None:
     log(f"  Kurse: {number(len(last))} Aktien, {percent(share, sign=False)} auf dem Stand vom {want:%d.%m.%Y}")
     if "SPY" in old or share < 0.90:
         raise RuntimeError(f"Kurse vom {want:%d.%m.%Y} fehlen (SPY oder mehr als 10 % der Aktien)")
+    gaps = missing_days({s: db.read_prices(s).index for s in last}, want)
+    if gaps:                                                # settling or deciding across a hole would give wrong results
+        raise RuntimeError(f"Kurse vom {', '.join(f'{d:%d.%m.%Y}' for d in gaps)} fehlen bei Yahoo, es wird nichts abgerechnet")
 
 
 def update_macro(log=print) -> None:

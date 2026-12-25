@@ -51,6 +51,17 @@ def download_one(symbol: str, start: str | None = None, end: str | None = None) 
     return _normalise(raw)
 
 
+def intraday(symbol: str, day: pd.Timestamp) -> pd.DataFrame:
+    """Five-minute prices of one trading day in German time, only to look at. Yahoo keeps them for about 60 days."""
+    day = pd.Timestamp(day).normalize()
+    raw = yf.Ticker(symbol).history(start=day, end=day + pd.Timedelta(days=1), interval="5m", auto_adjust=False, prepost=False)
+    if raw is None or raw.empty:
+        return pd.DataFrame(columns=_PRICE_COLS)
+    d = raw.rename(columns=str.lower)[_PRICE_COLS].dropna()
+    d.index = d.index.tz_convert("Europe/Berlin").tz_localize(None)
+    return d
+
+
 def download_batch(symbols: list[str], start: str | None = None, chunk: int = 100, retries: int = 2,
                    splits: list[tuple] | None = None) -> dict[str, pd.DataFrame]:
     """Many symbols at once (about 100 per request batch), with a retry for gaps.
@@ -89,19 +100,20 @@ def download_batch(symbols: list[str], start: str | None = None, chunk: int = 10
     return out
 
 
-def merge_history(old: pd.DataFrame, new: pd.DataFrame) -> pd.DataFrame | None:
+def merge_history(old: pd.DataFrame, new: pd.DataFrame, fill: bool = False) -> pd.DataFrame | None:
     """Append fresh rows to a stored history.
 
     Yahoo restates *all* past prices after a split or dividend. The stored rows
     are therefore rescaled to the fresh basis on the first shared day. Without
     that, a 10:1 split would look like a 90 % crash at the seam. Returns None if
     the two pieces do not overlap (then the caller reloads the full history).
+    With `fill`, stored days that Yahoo leaves out stay: on 2026-12-23 it had lost all prices of the day before.
     """
     shared = old.index.intersection(new.index)
     if not len(shared):
         return None
     d = shared[0]
-    keep = old[old.index < new.index.min()].copy()
+    keep = old[~old.index.isin(new.index) if fill else old.index < new.index.min()].copy()
     split = float(new.at[d, "close"] / old.at[d, "close"])
     adj = float(new.at[d, "adj_close"] / old.at[d, "adj_close"])
     if not (np.isfinite(split) and np.isfinite(adj)) or split <= 0 or adj <= 0:
@@ -110,7 +122,7 @@ def merge_history(old: pd.DataFrame, new: pd.DataFrame) -> pd.DataFrame | None:
         keep[_PRICE_COLS] = keep[_PRICE_COLS] * split
         keep["volume"] = keep["volume"] / split
     keep["adj_close"] = keep["adj_close"] * adj
-    return pd.concat([keep, new])
+    return pd.concat([keep, new]).sort_index()
 
 
 def never_shorter(old: pd.DataFrame, new: pd.DataFrame) -> pd.DataFrame:
@@ -142,7 +154,7 @@ def download_and_cache(symbols: list[str], start: str | None = None) -> list[str
             if not db.price_path(sym).exists():
                 reload_full.append(sym)
                 continue
-            df = merge_history(db.read_prices(sym), df)
+            df = merge_history(db.read_prices(sym), df, fill=True)
             if df is None:
                 reload_full.append(sym)
                 continue

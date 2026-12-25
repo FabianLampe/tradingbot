@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from html import escape
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -19,8 +20,8 @@ import streamlit as st  # noqa: E402
 
 import config  # noqa: E402
 from app import charts  # noqa: E402
-from src.data import names  # noqa: E402
-from src.explain import losses  # noqa: E402
+from src.data import calendar, names, prices  # noqa: E402
+from src.explain import losses, progress  # noqa: E402
 from src.explain.reasons import WHAT  # noqa: E402
 from src.explain.review import LATER  # noqa: E402
 from src.features.text_rules import LABELS_DE, PATTERNS  # noqa: E402
@@ -30,9 +31,10 @@ from src.portfolio import nasdaq, savings, settings, strategies  # noqa: E402
 from src.portfolio.backtest import OUT, UNSEEN_FROM  # noqa: E402
 from src.portfolio.builder import HORIZON  # noqa: E402
 from src.portfolio.strategies import Strategy  # noqa: E402
-from src.runtime import paper  # noqa: E402
+from src.runtime import paper, training  # noqa: E402
 from src.runtime.daily import LIVE, active, history  # noqa: E402
 from src.runtime.paper import CORE, LEVERED  # noqa: E402
+from src.storage import db as store  # noqa: E402
 
 DAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
 TICKER = {CORE: "ETF 1×", LEVERED: "ETF 3×", **nasdaq.BESIDE}
@@ -287,6 +289,101 @@ def page_today() -> None:
     st.caption("Übungskonto ohne echtes Geld. Keine Anlageberatung.")
 
 
+@st.cache_data(show_spinner="Lade die Kurse des Tages ...", ttl=120, max_entries=200)
+def _intraday(symbol: str, day: str) -> pd.DataFrame:
+    return prices.intraday(symbol, pd.Timestamp(day))
+
+
+def opening(day) -> pd.Timestamp:
+    """When the stock exchange opens on that day, in German time."""
+    return (pd.Timestamp(day).normalize() + pd.Timedelta(hours=9, minutes=30)).tz_localize(calendar.NY).tz_convert("Europe/Berlin").tz_localize(None)
+
+
+def clicked(table: str, symbols: list[str]) -> None:
+    """Remember the share whose row was clicked; its window opens in the same run."""
+    rows = st.session_state[table].selection.rows
+    if rows:
+        st.session_state["open_share"] = symbols[rows[0]]
+
+
+@st.dialog("Wann der Bot gehandelt hat", width="large")
+def share_window(who: Strategy, sym: str) -> None:
+    """Price of one share with the moments at which the account traded it."""
+    index = getattr(settings.load(who.config).rules, "index", "SPY")
+    quoted = index if sym in (CORE, LEVERED) else sym                      # the share whose price is shown
+    st.subheader(f"{TICKER.get(sym, sym)} – {company_names(who).get(sym, sym)}")
+    o = paper.table("orders", who.account)
+    o = o[o["symbol"] == sym].sort_values("trade_day", ascending=False)
+    done, plan = o[o["status"] == "ausgeführt"], o[o["status"] == "offen"]
+    if sym in (CORE, LEVERED):
+        st.caption(f"Gezeigt ist der Kurs des ETFs {index} ohne Hebel." if sym == LEVERED else f"Gezeigt ist der Kurs des ETFs {index}.")
+    t = paper.table("trades", who.account)
+    t = t[t["symbol"] == sym].sort_values("opened", ascending=False)
+    gone = t[t["closed"].notna()].groupby("closed")["pnl"].sum()           # day of the sale -> result
+    for x in t.itertuples():
+        first, last = ("Gekauft", "verkauft") if x.side == "kauf" else ("Leerverkauft", "zurückgekauft")
+        if pd.isna(x.closed):
+            st.markdown(f"**{first} am {pd.Timestamp(x.opened):%d.%m.%Y}, noch nicht {last}.** Bisher {euro(x.pnl, True)}")
+        else:
+            st.markdown(f"**{first} am {pd.Timestamp(x.opened):%d.%m.%Y}, {last} am {pd.Timestamp(x.closed):%d.%m.%Y}.** Ergebnis {euro(x.pnl, True)}")
+    for p in plan.itertuples():
+        st.info(f"Geplant für {day_name(p.trade_day)}, {opening(p.trade_day):%H:%M} Uhr: {p.action} für etwa {euro(abs(p.value))}")
+
+    def marks(d: pd.DataFrame, within_day: bool) -> pd.DataFrame:
+        """The trades that lie in the chart, at the opening price as the chart has it (a later split changes both)."""
+        rows = []
+        for x in done.itertuples():
+            day = pd.Timestamp(x.trade_day)
+            at = d.index[d.index >= opening(day)][:1] if within_day else d.index[d.index == day]
+            if len(at) and at[0].normalize() == day:
+                out = x.trade_day in gone.index and x.action in ("Verkaufen", "Zurückkaufen")
+                rows.append({"at": at[0], "price": float(d["open"][at[0]]), "up": x.value > 0, "out": out,
+                             "text": f"{x.action}, {euro(abs(x.fill_value))}" + (f" (Ergebnis {euro(gone[x.trade_day], True)})" if out else ""), "why": escape(str(x.reason))})
+        return pd.DataFrame(rows, columns=["at", "price", "up", "out", "text", "why"])
+
+    view = st.segmented_control("Ansicht", ["Der Tag", "Letzte Monate"], default="Der Tag", required=True, label_visibility="collapsed", key="share_view")
+    if view == "Der Tag":
+        now = pd.Timestamp.now(tz=calendar.NY).tz_localize(None)
+        last = calendar.last_session().normalize()
+        if len(calendar.trading_days(now.normalize(), now.normalize())) and now >= now.normalize() + pd.Timedelta(hours=9, minutes=35):
+            last = now.normalize()                                         # the exchange is open right now
+        days = sorted({*pd.to_datetime(done["trade_day"]), last}, reverse=True)
+        traded = set(pd.to_datetime(done["trade_day"]))
+        day = st.selectbox("Tag", days, index=next((i for i, x in enumerate(days) if x in traded), 0), key="share_day",
+                           format_func=lambda x: day_name(x) + (" (gehandelt)" if x in traded else ""))
+        try:
+            d = _intraday(quoted, str(day.date()))
+        except Exception:  # noqa: BLE001  Yahoo is not reachable: the window still shows the rest
+            d = pd.DataFrame()
+        if d.empty:
+            st.warning("Für diesen Tag gibt es keine Minutenkurse. Yahoo hebt sie nur rund 60 Tage auf. Unter „Letzte Monate“ siehst du die Tageskurse.")
+        else:
+            charts.show(charts.candles(d, marks(d, True), True), "share_day_chart")
+            st.caption(f"Jede Kerze steht für 5 Minuten, Zeiten in deutscher Zeit. Blau: Kurs gestiegen, rot: gefallen. Der Bot handelt immer zur Eröffnung "
+                       f"um {opening(day):%H:%M} Uhr, das Zeichen zeigt den Moment: Dreieck = Einstieg oder geänderte Größe, Quadrat = ganz verkauft.")
+    else:
+        try:
+            d = store.read_prices(quoted)
+        except FileNotFoundError:
+            d = pd.DataFrame()
+        if d.empty:
+            st.warning("Für diese Aktie sind keine Tageskurse gespeichert.")
+        else:
+            first = min(pd.to_datetime(done["trade_day"]).min() - pd.Timedelta(days=30) if len(done) else d.index[-1], d.index[-1] - pd.Timedelta(days=120))
+            d = d[d.index >= first]
+            charts.show(charts.candles(d, marks(d, False), False), "share_months_chart")
+            st.caption("Jede Kerze steht für einen Börsentag. Blau: Kurs gestiegen, rot: gefallen. Dreieck = Einstieg oder geänderte Größe, "
+                       "Quadrat = ganz verkauft.")
+    if len(done):
+        st.markdown("**Alle Orders in dieser Aktie**")
+        st.dataframe(pd.DataFrame({"when": [f"{opening(x):%d.%m.%Y, %H:%M} Uhr" for x in done["trade_day"]], "what": done["action"], "value": done["fill_value"].abs(),
+                                   "price": done["fill_price"], "cost": done["cost"], "why": done["reason"]}), hide_index=True, placeholder="–",
+                     row_height=fit((done["reason"], 330)), column_config={
+            "when": st.column_config.TextColumn("Wann", width=140), "what": st.column_config.TextColumn("Was", width=105),
+            "value": st.column_config.NumberColumn("Betrag", format="euro", width=75), "price": st.column_config.NumberColumn("Kurs", format="dollar", width=75),
+            "cost": st.column_config.NumberColumn("Kosten", format="euro", width=65), "why": st.column_config.TextColumn("Warum", width=330)})
+
+
 def page_account() -> None:
     st.title("Depot")
     holdings(chosen())
@@ -314,9 +411,12 @@ def holdings(who: Strategy) -> None:
         "opened": now["opened"].get(x), "rank": info["rank"].get(x) if len(info) else None,
         "news": news_label(info["g:Nachrichten"].get(x, np.nan)) if len(info) else None}
         for x, v in s.positions.items()]).sort_values("value", ascending=False)
+    keys = [list(s.positions)[i] for i in rows.index]                      # the symbols as the account knows them
     rows = rows.assign(opened=pd.to_datetime(rows["opened"]), pnl=rows["pnl"].round(2) + 0.0, ret=rows["ret"].round(4) + 0.0)
     st.subheader(f"{len(rows)} Positionen")
-    st.dataframe(rows, hide_index=True, height="content", placeholder="–", column_config={
+    st.caption("Klick links in das Kästchen einer Zeile, um den Kurs zu sehen und wann der Bot gehandelt hat.")
+    st.dataframe(rows, hide_index=True, height="content", placeholder="–", selection_mode="single-row", key=f"held_{who.name}",
+                 on_select=lambda: clicked(f"held_{who.name}", keys), column_config={
         "symbol": "Kürzel", "name": "Firma", "side": "Richtung", "value": st.column_config.NumberColumn("Wert", format="euro"),
         "share": st.column_config.NumberColumn("Anteil", format="percent"),
         "pnl": st.column_config.NumberColumn("Ergebnis", format="euro"),
@@ -333,8 +433,10 @@ def holdings(who: Strategy) -> None:
                                opened=pd.to_datetime(closed["opened"]), closed=pd.to_datetime(closed["closed"]))
         o = paper.table("orders", db)
         o = o[o["status"] == "ausgeführt"].drop_duplicates(["symbol", "trade_day"], keep="last").set_index(["symbol", "trade_day"])["reason"]
+        gone = list(t.loc[closed.index, "symbol"])
         closed["exit"] = [o.get(k) for k in zip(t.loc[closed.index, "symbol"], t.loc[closed.index, "closed"])]
         st.dataframe(closed[["symbol", "side", "opened", "closed", "invested", "pnl", "reason", "exit"]], hide_index=True, placeholder="–",
+                     selection_mode="single-row", key=f"closed_{who.name}", on_select=lambda: clicked(f"closed_{who.name}", gone),
                      row_height=fit((closed["reason"], 300), (closed["exit"], 300)),
                      column_config={"symbol": "Kürzel", "side": "Richtung",
                                     "opened": st.column_config.DateColumn("Von", format="DD.MM.YYYY"),
@@ -343,6 +445,8 @@ def holdings(who: Strategy) -> None:
                                     "pnl": st.column_config.NumberColumn("Ergebnis", format="euro"),
                                     "reason": st.column_config.TextColumn("Grund für den Einstieg", width=300),
                                     "exit": st.column_config.TextColumn("Grund für den Ausstieg", width=300)})
+    if sym := st.session_state.pop("open_share", None):
+        share_window(who, sym)
 
 
 def pick_company(ranked: pd.DataFrame, key: str) -> str:
@@ -1169,6 +1273,109 @@ def page_sonnet() -> None:
     st.caption("Sonnet entscheidet nicht von allein. Ohne neuen Auftrag bleibt sein Depot, wie es ist, und wird jeden Abend bewertet.")
 
 
+@st.cache_data(show_spinner="Zähle, wie viele Texte es gibt ...", ttl=24 * 3600)
+def _texts_to_load() -> dict[int, int]:
+    return progress.expected()
+
+
+def show_step(number_: int, s: progress.Step, waiting: str) -> None:
+    """One step with its bar. `waiting`: what to say as long as nothing has happened."""
+    if s.done >= s.total:
+        state = ":green[**fertig**]"
+    elif s.running:
+        end = pd.Timestamp.now() + pd.Timedelta(hours=s.hours_left)
+        state = f":blue[**läuft**], noch etwa **{progress.duration(s.hours_left)}** (bis {DAYS[end.day_of_week]}, {end:%d.%m., %H:%M} Uhr)"
+    elif s.done:
+        state = f":orange[**angehalten**], Rest etwa {progress.duration(s.hours_left)}"
+    else:
+        state = f"{waiting}, dauert etwa {progress.duration(s.hours_left)}"
+    st.markdown(f"**{number_}. {s.name}** – {state}")
+    st.progress(s.part, text=f"{number(s.done)} von {number(s.total)} Texten ({percent(s.part, False, 1)})")
+
+
+def show_learning() -> None:
+    """What the learner has found so far in the learning years."""
+    r = load(config.DATA_DIR / "results" / "analyst" / "status.json")
+    if r is None:
+        st.markdown("**3. Aus den Lernjahren lernen** – beginnt, sobald genug gelesen ist")
+        return
+    main, rule = r["horizons"][str(r["horizon"])], r["rule"]
+    state = {"zu früh": ":blue[**lernt mit**], für ein Urteil noch zu früh", "bestanden": ":green[**bestanden**]",
+             "nicht bestanden": ":red[**nicht bestanden**]"}[r["verdict"]]
+    st.markdown(f"**3. Aus den Lernjahren lernen** – {state}")
+    st.progress(min(1.0, main["forecasts"] / rule["enough"]), text=f"{number(main['forecasts'])} von {number(rule['enough'])} Prognosen, die für ein Urteil nötig sind")
+    with st.expander("Zwischenstand des Lernens"):
+        if main["ic"] is None:
+            st.markdown("Noch keine Prognosen.")
+            return
+        st.markdown(f"Stand {pd.Timestamp(r['made']):%d.%m., %H:%M} Uhr aus {number(r['used'])} Texten. Die Prognosen sagen die nächsten {r['horizon']} Börsentage voraus. "
+                    f"**Bestanden** ist es mit mindestens {percent(rule['ic'], False)} Zusammenhang und einem t-Wert ab {number(rule['t'], 1)}. "
+                    "Der t-Wert sagt, wie sicher es kein Zufall ist. Diese Regel stand fest, bevor das erste Ergebnis gerechnet war.")
+        rows = [("Der Lerner", main), ("Zum Vergleich: Antworten vertauscht", r["mixed_up"])]
+        st.dataframe(pd.DataFrame([{"what": n, "ic": x["ic"], "t": x["t"], "best": x["best"], "worst": x["worst"]} for n, x in rows]), hide_index=True, placeholder="–", column_config={
+            "what": st.column_config.TextColumn("", width=260), "ic": st.column_config.NumberColumn("Zusammenhang", format="percent"),
+            "t": st.column_config.NumberColumn("t-Wert", format="%.1f"), "best": st.column_config.NumberColumn("Bestes Fünftel danach", format="percent"),
+            "worst": st.column_config.NumberColumn("Schlechtestes Fünftel danach", format="percent")})
+        st.caption("Danach heißt: im Vergleich zu ähnlichen Aktien, ohne Handelskosten. Mit vertauschten Antworten darf nichts herauskommen.")
+        w = pd.Series(r["weights"]).sort_values(key=abs, ascending=False).head(10).sort_values(ascending=False)
+        st.markdown("**Was für ihn gerade am meisten zählt**")
+        charts.show(charts.bars(list(w.index), list(w * 100), [f"{k}: {number(v * 100, 1, True)}" for k, v in w.items()], digits=1), "learned_now")
+        st.caption("Blau heißt: danach lief die Aktie eher besser, rot: eher schlechter.")
+
+
+def training_button(learn: progress.Step, hidden: progress.Step) -> None:
+    """Start or stop the reading of the learning years."""
+    if learn.running or hidden.running:
+        asked = training.stopping()
+        if st.button("Wird angehalten ..." if asked else "Training stoppen", icon=":material/stop_circle:", disabled=asked, key="training_stop"):
+            with st.spinner("Speichere das Gelesene und halte an ..."):
+                training.stop()
+            st.rerun(scope="fragment")
+        if asked:
+            st.caption("Das Training hört auf, sobald der laufende Schritt fertig ist. Während es gerade lernt, kann das etwas dauern.")
+    elif learn.done < learn.total:
+        if st.button("Training starten", icon=":material/play_circle:", type="primary", key="training_start"):
+            with st.spinner("Starte das Training ..."):
+                problem = training.start()
+            if problem is None:
+                st.rerun(scope="fragment")
+            st.error(f"Das Training ist nicht gestartet: {problem}")
+
+
+@st.fragment(run_every=30)
+def training_now() -> None:
+    load_, years, (learn, hidden) = progress.steps(_texts_to_load())
+    training_button(learn, hidden)
+    show_step(1, load_, "noch nicht gestartet")
+    if load_.running and load_.last:
+        st.caption(f"Zuletzt gespeichert um {load_.last:%H:%M} Uhr, Tempo {number(load_.per_hour)} Texte pro Stunde. Gespeichert wird in "
+                   "Paketen von bis zu 1.000 Texten, deshalb springt der Balken alle paar Minuten weiter.")
+    elif load_.done < load_.total:
+        st.warning("Der Abruf läuft gerade nicht. So geht er im Ordner `tradingbot` weiter: `.venv\\Scripts\\python.exe scripts\\fetch_press_releases.py`")
+    show_step(2, learn, "noch nicht gestartet")
+    if learn.note:
+        st.info(learn.note)
+    show_learning()
+    show_step(4, hidden, "noch nicht gestartet")
+    st.markdown("**5. Versteckte Jahre Tag für Tag durchlaufen** – noch nicht gebaut, Dauer noch unbekannt")
+    with st.expander("Geladene Texte nach Jahr"):
+        d = years.sort_values("year").assign(part=lambda x: (x["done"] / x["total"]).clip(upper=1), year=lambda x: x["year"].astype(str))
+        st.dataframe(d[["year", "part", "done", "total"]], hide_index=True, height="content", column_config={
+            "year": st.column_config.TextColumn("Jahr", width=70),
+            "part": st.column_config.ProgressColumn("Fortschritt", format="percent", min_value=0, max_value=1, width=260),
+            "done": st.column_config.NumberColumn("geladen", width=90), "total": st.column_config.NumberColumn("insgesamt", width=90)})
+
+
+def page_training() -> None:
+    """How far the bot is on its way to become its own analyst."""
+    st.title("Training des Analysten")
+    st.markdown("Der Bot soll Pressemitteilungen selbst verstehen. Er lernt mit den Jahren **2012 bis 2021**. Die Jahre **2022 bis 2026** "
+                "bleiben versteckt, bis alle Regeln feststehen. Die Seite aktualisiert sich alle 30 Sekunden.")
+    training_now()
+    st.caption("Die Zeiten für das Lesen sind geschätzt: rund 1,7 Sekunden pro Text, gemessen auf diesem PC. "
+               "Sobald das Lesen läuft, rechnet die Seite mit dem echten Tempo. Bei Spielen und während der täglichen Läufe des Bots macht das Lesen Pause, diese Zeit kommt dazu.")
+
+
 # ------------------------------------------------------------------- app ----
 
 st.set_page_config(page_title="Trading-Bot", page_icon="📈", layout="wide")
@@ -1182,7 +1389,8 @@ page = st.navigation([
     st.Page(page_review, title="Rückblick", icon=":material/history:", url_path="rueckblick"),
     st.Page(page_losses, title="Verluste", icon=":material/trending_down:", url_path="verluste"),
     st.Page(page_sonnet, title="Sonnet im Vergleich", icon=":material/compare_arrows:", url_path="sonnet"),
-    st.Page(page_learned, title="Was die KI gelernt hat", icon=":material/school:", url_path="gelernt")])
+    st.Page(page_learned, title="Was die KI gelernt hat", icon=":material/school:", url_path="gelernt"),
+    st.Page(page_training, title="Training", icon=":material/hourglass_top:", url_path="training")])
 st.sidebar.radio("Strategie", [s.name for s in strategies.ALL], captions=[IDEA[s.name] for s in strategies.ALL], key="strategy")
 for key, default in (("span", EVERY), ("stake", 1000), ("monthly", 100)):         # stays the same when the page changes
     st.session_state[key] = st.session_state.get(key, default)
