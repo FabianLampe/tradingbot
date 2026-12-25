@@ -1,6 +1,6 @@
 # Ergebnisse
 
-Stand: 23. Dezember 2026. Alle Zahlen enthalten Handelskosten und Zinsen, aber keine Wechselkurse. Steuern stehen nur im Abschnitt „Nach Steuern“.
+Stand: 25. Dezember 2026. Alle Zahlen enthalten Handelskosten und Zinsen, aber keine Wechselkurse. Steuern stehen nur im Abschnitt „Nach Steuern“.
 
 ## Das Wichtigste
 
@@ -15,6 +15,8 @@ Stand: 23. Dezember 2026. Alle Zahlen enthalten Handelskosten und Zinsen, aber k
 - **Die fünfte Strategie „Nasdaq-Bot“ hat in der Rückrechnung mit Abstand am meisten verdient, im letzten Jahr aber weniger als der Index**: 29,0 % pro Jahr von 2015 bis 2025, danach +6,8 % gegen +9,3 %. Sie setzt auf den Nasdaq-100 und etwas Bitcoin. Beide wurden ausgesucht, als schon bekannt war, wie gut sie gelaufen waren. Im schlimmsten Fall verlor sie 41 %.
 - **Am meisten Geld kosten die Zinsen für den Hebel und die Leerverkäufe.** Die großen Einbrüche kommen aber vom Index mit Hebel, und die Leerverkäufe machen sie kleiner (siehe „Wo Geld verloren geht“).
 - **Das Sprachmodell Sonnet handelte zum Vergleich mit und war nicht besser.** In sieben Wochen verlor es 11,4 %, der Bot 9,9 %, der S&P 500 3,4 %.
+- **Mehr Meldungen zu lesen bringt nichts.** Bei 6.000 zufälligen Meldungen über Verträge, Übernahmen und Ähnliches hatte der Kurs schon reagiert, als die Börse öffnete.
+- **Der eigene Analyst hat seine Gegenprobe nicht gehalten.** Er liest Pressemitteilungen und sagt über 2012 bis 2021 schwach, aber messbar voraus, welche Aktie danach besser läuft. Bei 7.860 Meldungen, die vorher nicht ausgewertet waren, war der Zusammenhang nur halb so groß und nicht sicher genug. Im Herbst 2020 lag er klar daneben. Deshalb bleiben die Jahre 2022 bis 2026 zu, und kein Konto hört auf ihn (siehe „Eigener Analyst“).
 - **Was den Bot verbessern könnte**, steht mit Zahlen im Abschnitt „Vorschläge“. Fünf davon laufen als „Bot mit Gold“ und „Nasdaq-Bot“ in eigenen Übungskonten mit, am Bot selbst ist nichts geändert.
 
 ## Wie getestet wurde
@@ -245,6 +247,118 @@ Das Sprachmodell Claude Sonnet 5.6 bekam jeden Montagmorgen dieselbe Rangliste, 
 
 Ab dem 23. Dezember 2026 läuft Sonnet mit einem eigenen Übungskonto weiter: zwei Drittel des Geldes in acht Aktien, ein Drittel im S&P 500, etwas davon mit Hebel, kein Kredit. Entschieden wurde am Abend vorher mit den Kursen vom 21. Dezember. Von allein entscheidet Sonnet nicht neu. Alles dazu steht im Dashboard unter „Sonnet im Vergleich“.
 
+## Eigener Analyst (Gegenprobe nicht gehalten)
+
+Ein Sprachmodell auf diesem Rechner liest die Pressemitteilungen zu Quartalszahlen und füllt einen Fragebogen aus. Ein zweites, kleines Modell lernt Tag für Tag, welche Antworten für den Kurs danach zählen. Es lernt nur mit 2012 bis 2021. Die Jahre 2022 bis 2026 bleiben versteckt. Stand 25. Dezember 2026, 17:11 Uhr: Alle 59.035 Texte sind gelesen, 58.983 davon sind ausgewertet.
+
+**In einem Satz:** Über alle Lernjahre findet er einen schwachen Zusammenhang, aber die Gegenprobe mit frischen Meldungen hat er nicht gehalten. Er bekommt deshalb kein Konto, und die Prüfung mit 2022 bis 2026 fällt aus.
+
+**Warum es überhaupt frische Meldungen gab.** Anders als geplant wurde innerhalb jedes Jahres nicht in zufälliger Reihenfolge gelesen, sondern von Januar an. Bei der ersten Auswertung am Mittag fehlten deshalb noch fast alle Meldungen aus November und Dezember, für 2020 und 2021 auch die meisten aus dem Oktober. Damals waren es 7,5 % Zusammenhang (t-Wert 8,8). Mit allen Texten ist es etwas weniger, siehe Tabelle.
+
+**Woran es gemessen wird.** Zu jeder Meldung gibt es eine Prognose. Nach 20 Börsentagen wird verglichen, ob die Reihenfolge der Prognosen zur Reihenfolge der Renditen passt, jeweils gegenüber Markt und Branche. 0 % ist Raten, 100 % wäre perfekt. Bestanden ist es ab 30.000 Prognosen mit mindestens 1,5 % Zusammenhang und einem t-Wert ab 2,5. Das stand fest, bevor das erste Ergebnis gerechnet war. Jeder Monat zählt dabei gleich viel, auch einer mit wenigen Meldungen. Zählt stattdessen jede Meldung gleich viel, sind es 6,2 statt 6,7 % (t-Wert 8,7).
+
+| | Zusammenhang | t-Wert | bestes Fünftel danach | schlechtestes Fünftel danach |
+|---|---|---|---|---|
+| **Analyst, Kauf zur Eröffnung** | **6,7 %** | **7,8** | **+0,62 %** | **−0,50 %** |
+| Analyst, Kauf erst zum Schlusskurs | 3,1 % | 3,7 | +0,19 % | −0,15 % |
+| Antworten vertauscht | 1,0 % | 1,6 | +0,03 % | −0,07 % |
+| Rangliste des Bots an denselben Tagen | −0,5 % | −0,5 | −0,03 % | +0,47 % |
+
+- **Was das heißt:** Von zwei Meldungen erkennt er in 51,9 % der Fälle, welche Aktie danach besser läuft. Das ist wenig, aber mehr als die Rangliste des Bots, die an Meldetagen nichts weiß.
+- **Es zählt der erste Tag.** Wer erst zum Schlusskurs kauft, verpasst 70 % des Abstands zwischen dem besten und dem schlechtesten Fünftel.
+- **Im Bot eingesetzt** hätte er von 2015 bis 2021 im Mittel 19,6 statt 17,3 % pro Jahr gebracht, nach Kosten, bei gleich großem Verlust in der Krise. Mit vertauschten Prognosen wären es 15,4 % gewesen. Der Vorteil schwankt stark: 2019 waren es rund 12 Punkte mehr, 2017 einer weniger. Für einen Beweis ist das zu wenig (t-Wert 0,7).
+- **Allein taugt er nicht als Strategie.** Nur die besten Meldungen zu kaufen, brachte 16,7 % pro Jahr, der S&P 500 schaffte im selben Zeitraum 15,8 %. Kauft man erst zum Schlusskurs, ist es weniger als der Index.
+
+**Auf Fehler geprüft.** Weil der Zusammenhang für diese Art von Daten ungewöhnlich hoch ist, wurde nach Wissen aus der Zukunft gesucht. Gefunden wurde keines:
+
+- Uhrzeiten und Sommerzeit der SEC stimmen, Kurse und Meldungen sind nicht gegeneinander verschoben.
+- Die Antworten passen zu den später eingereichten Bilanzen: Beim Umsatz stimmt die Richtung zu 92 %, beim Gewinn zu 86 %. Die echten Zahlen sagen den Kurs ähnlich gut voraus wie die Antworten. Dass sich das Sprachmodell an Kurse erinnert, ist deshalb als Erklärung nicht nötig. Ganz ausschließen lässt es sich nur mit Meldungen, die neuer sind als das Sprachmodell.
+- Mit den Zahlen des falschen Quartals verschwindet der Zusammenhang.
+- Er hängt auch nicht am Gedächtnis des Sprachmodells. Zum Vergleich lernte dasselbe Verfahren nur mit den Zahlen aus den Tabellen, die ein einfaches Programm ausliest und das sich an nichts erinnern kann. Über alle Lernjahre kommt es gleich weit: 7,3 % (t-Wert 9,1), mit dem Sprachmodell 7,2 % (7,1). Für 2019 bis 2021 allein sind es 4,2 % (2,7) gegen 5,6 % (3,0).
+
+**Fehler, die dabei auffielen:**
+
+1. In gut der Hälfte der Texte aus den Lernjahren sind die Tabellen zerfallen, jede Zelle steht in einer eigenen Zeile. Das Sprachmodell kam über den Fließtext trotzdem zurecht. Die genauen Zahlen gingen aber verloren. Jetzt setzt `src/explain/press_figures.py` die Tabellen wieder zusammen. Die gespeicherten Texte bleiben, wie sie sind, sonst müsste alles neu gelesen werden. Ab 2022 sind die Tabellen meist heil. In den Lernjahren war der Analyst mit heilen Tabellen nicht erkennbar besser oder schlechter (6,2 gegen 8,8 %, t-Wert des Unterschieds −1,2).
+2. Gab eine Firma zwischendurch eine zusätzliche Meldung heraus, fehlte der Vergleich mit dem Quartal davor (5 % der Texte). Korrigiert ändert sich am Ergebnis nichts, deshalb blieb Fassung 1 unverändert.
+3. Gelesen wurde innerhalb jedes Jahres von Januar bis Dezember statt in zufälliger Reihenfolge (siehe oben). Für die Lernjahre macht das nichts mehr aus, sobald alles gelesen ist. Für die versteckten Jahre ist es behoben.
+4. Der Leser wäre nie fertig geworden, weil er auf fehlende Texte endlos wartet. In den Lernjahren fehlten 13 Texte, sie sind nachgeladen. In den versteckten Jahren gibt es zu 107 Meldungen von 2026 keinen Text, sie werden jetzt übersprungen.
+5. Zwei Anzeigen führten in die Irre: Nach einer Störung von Ollama blieb „antwortet nicht“ stehen, obwohl längst weitergelesen wurde. Und „bestanden“ stand schon da, bevor alles gelesen war. Jetzt steht dort „vorläufig bestanden“.
+
+**Verbesserungsversuch (Fassung 2).** Sie lernt zusätzlich aus den genauen Zahlen: Umsatz, Gewinn, Marge und vor allem Geldzufluss, jeweils gegenüber dem Vorjahr. Ausgesucht wurde sie aus rund 35 Varianten mit den Jahren 2013 bis 2018, danach einmal mit 2019 bis 2021 geprüft (Stand 50.550 Texte, im Dashboard verschieben sich die Werte mit jedem Lernschritt noch etwas):
+
+| Zusammenhang, Kauf zur Eröffnung | 2013 bis 2018 (ausgesucht) | 2019 bis 2021 (geprüft) |
+|---|---|---|
+| Fassung 1, nur Sprachmodell | 7,2 % | **8,5 %** |
+| Fassung 2, mit den genauen Zahlen | **9,6 %** | 7,7 % |
+
+Der Vorsprung hat sich nicht bestätigt. Mit allen Texten sind es 9,4 gegen 7,6 % in den ersten Jahren und 5,8 gegen 5,6 % danach. Es zählt weiter Fassung 1, Fassung 2 läuft zum Vergleich mit. An diesen Jahren wird nichts weiter eingestellt.
+
+**Frische Gegenprobe: nicht gehalten.** Die Meldungen, die am 25. Dezember um 13:39 Uhr noch nicht ausgewertet waren, hatte keine der beiden Fassungen gesehen. Festgelegt wurde um 13:51 Uhr, bevor es dazu ein Ergebnis gab: Jede Meldung zählt gleich viel, gekauft wird zur Eröffnung. Fassung 1 hält, wenn sie auch hier 1,5 % mit einem t-Wert ab 2,5 schafft. Fassung 2 wird nur dann zur Hauptfassung, wenn sie zur Eröffnung und zum Schlusskurs vorn liegt und ihr Vorsprung zur Eröffnung einen t-Wert ab 2 hat. Um 17:11 Uhr stand das Ergebnis fest:
+
+| 7.860 frische Meldungen, fast alle aus Oktober bis Dezember | Zusammenhang | t-Wert |
+|---|---|---|
+| verlangt | 1,5 % | 2,5 |
+| **Fassung 1, Kauf zur Eröffnung (zählt)** | **3,2 %** | **1,2** |
+| Fassung 1, Kauf erst zum Schlusskurs | −0,2 % | −0,1 |
+| Fassung 2, Kauf zur Eröffnung | 4,3 % | 1,6 |
+| Fassung 2, Kauf erst zum Schlusskurs | 0,4 % | 0,2 |
+
+- **Kein Rechenfehler.** Ein zweites, unabhängiges Programm kommt auf dieselben Zahlen.
+- **Die Probe war fair.** Ein Analyst, der so gut ist wie bei den schon bekannten Meldungen, hätte sie in 96 von 100 Fällen geschafft, ein halb so guter in 49 und einer ohne jedes Können in 2. Wahrscheinlich ist er also schwächer oder unzuverlässiger, als die erste Auswertung vermuten ließ.
+- **Gescheitert ist er am Herbst 2020.** Von Oktober bis Dezember 2020 lag er klar falsch (−14 %), im Januar 2021 noch einmal (−12 %). Ein Fehler in den Daten ist es nicht: Zum Kurssprung am Morgen nach der Meldung passten seine Prognosen wie in jedem anderen Herbst. In diese Wochen fiel die Nachricht vom ersten Corona-Impfstoff, und der Markt drehte. Bei Firmen, die im Oktober Zahlen brachten, verloren die stärksten Aktien des Halbjahrs davor danach 6,4 % gegenüber ähnlichen Aktien, die schwächsten gewannen 4,1 %. Das erklärt seinen Fehlgriff aber nur zum Teil.
+- **Ohne diesen Herbst** wären es 7,3 % gewesen (t-Wert 4,9). Das zählt nicht. Wer einen schlechten Zeitraum nachträglich weglässt, kann jede Probe bestehen, und solche Wendungen kommen wieder.
+
+**Die Prüfung mit 2022 bis 2026 fällt aus.** So will es Regel 1. Der Analyst hat ihre Texte nicht gelesen, und für ihn wurde kein Kurs nach einer Pressemitteilung ab 2022 angesehen. Sie bleiben damit für eine bessere Fassung brauchbar. Diese Regeln wurden am 25. Dezember 2026 um 14:14 Uhr festgeschrieben, bevor dafür irgendetwas aus diesen Jahren geladen war. Der Ablauf wurde vorher mit 2019 bis 2021 geprobt.
+
+1. Gelesen wird nur, wenn Fassung 1 die frische Gegenprobe hält. Wie in den Lernjahren kommen nur Meldungen von Aktien dran, die der Bot an dem Tag hätte handeln können, das sind 31.243.
+2. Der Analyst geht Tag für Tag durch die Jahre, mit denselben Einstellungen. Aus einer Meldung lernt er erst, wenn ihre 20 Börsentage vorbei sind.
+3. Gemessen wird wie bisher. Bestanden ist es ab 1,5 % Zusammenhang mit einem t-Wert ab 2,5, bei mindestens 20.000 Prognosen.
+4. Meldungen ab Februar 2025 werden getrennt ausgewiesen. Das Sprachmodell wurde laut Hersteller mit Texten bis Januar 2025 trainiert und kann nicht wissen, was danach geschah.
+5. Der Bot wird mit seinen festen Regeln und Kosten je 20-mal nachgerechnet: ohne Analyst, mit Analyst und mit vertauschten Prognosen.
+6. Ein eigenes Übungskonto schlage ich nur vor, wenn die Prüfung bestanden ist, die Meldungen ab Februar 2025 ebenfalls mindestens 1,5 % schaffen und der Bot mit Analyst im Mittel mehr verdient als ohne ihn und als mit vertauschten Prognosen.
+7. Gerechnet wird genau einmal. Danach wird an den Regeln nichts mehr geändert.
+
+Ganz unberührt sind diese Jahre nicht: Die Rangliste des Bots wurde mit 2015 bis 2025 entwickelt.
+
+**Was nach der Prüfung passiert.** Diese Regeln wurden am 25. Dezember 2026 um 16:20 Uhr festgeschrieben, bevor das Ergebnis der Prüfung feststand. Beides schaltet sich danach von allein ein oder bleibt aus. Fällt der Analyst durch, wird nichts nachgebessert, bis es passt.
+
+Weil schon die Gegenprobe nicht gehalten hat, bleibt beides aus. Die Programme dafür sind fertig und getestet, tun aber nichts.
+
+*Das Live-Protokoll* beginnt, wenn die Prüfung bestanden ist. Bei jedem Morgen- und Abendlauf liest der Analyst die neuen Pressemitteilungen und schreibt seine Prognosen auf.
+
+1. Es zählt nur, was vor der Eröffnung des Tages feststand. Eine Prognose wird danach nie mehr geändert. Was zu spät kam, wird mitgezählt und angezeigt.
+2. Gerechnet wird genau wie in der Prüfung, der Analyst lernt mit denselben Einstellungen weiter. Bei einer Probe mit 1.728 Meldungen aus dem zweiten Halbjahr 2021 kamen exakt dieselben Prognosen heraus.
+3. Nach 20 Börsentagen wird verglichen. Jede Meldung zählt gleich viel.
+4. Das erste Urteil fällt nach 12 vollen Monaten: bestätigt ab 1,5 % Zusammenhang mit einem t-Wert ab 2, nicht bestätigt, wenn der Zusammenhang unter null liegt. Dazwischen läuft es weiter bis zum letzten Urteil nach 24 Monaten.
+
+So oft würde er danach bestätigt, geschätzt aus den Schwankungen der Lernjahre:
+
+| So gut ist er in Wirklichkeit | nach 12 Monaten | nach 24 Monaten |
+|---|---|---|
+| so gut wie in den Lernjahren | 80 % | 95 % |
+| halb so gut | 37 % | 50 % |
+| er kann nichts | 3 % | 2 % |
+
+*Das eigene Übungskonto „Bot mit Analyst“* gibt es nur, wenn auch Regel 6 der Prüfung erfüllt ist. Es macht alles wie der Bot und startet mit 1.000 €. Dazu zählen 20 Börsentage lang die Prognosen des Analysten mit, genau so stark wie in der Prüfung (`config/analyst.yaml`).
+
+An den fünf bisherigen Konten ändert der Umbau nichts: Ein kompletter Abendlauf mit altem und mit neuem Programm ergab Zeile für Zeile dieselben Orders. Auch die Generalprobe der Prüfung kam mit dem neuen Programm auf genau dieselben Zahlen.
+
+**Kleine Stichprobe: Lohnt es sich, auch andere Meldungen zu lesen?** Firmen melden der SEC auch Verträge, Übernahmen, Studien, Rückkäufe und Ähnliches. Aus den Lernjahren sind das gut 74.000 Meldungen handelbarer Aktien. Sie alle zu lesen würde die Grafikkarte rund 40 Stunden kosten. Deshalb kommt zuerst eine zufällige Auswahl von 6.000 aus 2013 bis 2021 dran. Das Sprachmodell gibt an, worum es geht, ob es gut oder schlecht für die Aktionäre ist (−2 bis 2) und wie groß die Sache ist (0 bis 3). Der Maßstab stand am 25. Dezember um 15:58 Uhr fest, bevor der erste Text gelesen war: Wirkung mal Größe muss mindestens 3 % Zusammenhang mit der Rendite der nächsten 20 Börsentage haben, mit einem t-Wert ab 2. Sonst wird die Idee fallen gelassen. Gelesen werden sollte nach der Prüfung. Weil sie ausfällt, ging es schon am 25. Dezember um 17:11 Uhr los.
+
+Eine so kleine Auswahl zeigt nur einen deutlichen Nutzen. Beträgt der Zusammenhang in Wirklichkeit 3 %, wird der Maßstab in rund 45 von 100 Fällen erreicht, bei 4 % in 73 und bei 5 % in 89. Gibt es gar keinen, passiert das in 2 von 100 Fällen. Ein „lohnt sich nicht“ heißt also: vermutlich kein großer Nutzen. Dass es gar keinen gibt, wäre damit nicht bewiesen.
+
+*Ergebnis am 25. Dezember um 18:13 Uhr: lohnt sich nicht.* Der Zusammenhang liegt bei −2,2 % (t-Wert −1,5), verlangt waren +3 %. Mit 95 % Sicherheit liegt der wahre Wert zwischen −5,0 und +0,6 %. Ein Nutzen in der verlangten Größe ist damit praktisch ausgeschlossen, und die 40 Stunden Lesen fallen weg.
+
+An den Antworten liegt es nicht, das Sprachmodell hat gute und schlechte Meldungen richtig unterschieden. Der Kurs war nur schneller:
+
+| Meldung laut Sprachmodell | Anzahl | bis zur nächsten Eröffnung | in den 20 Börsentagen danach |
+|---|---|---|---|
+| gut | 2.270 | +0,3 % | −0,6 % |
+| neutral | 3.270 | 0,0 % | −0,3 % |
+| schlecht | 453 | −1,3 % | −0,1 % |
+
+Alles gegenüber dem S&P 500 und mit eigenem Code nachgerechnet. Der Bot handelt frühestens zur Eröffnung, und dann steckt die Meldung schon im Kurs.
+
 ## Vorschläge
 
 Was den Bot besser machen könnte, gerechnet nur mit den Jahren 2015 bis 2025. Weil dafür noch einmal rund 50 Varianten an denselben Jahren ausprobiert wurden, kann eine gute Zahl hier auch Glück sein. Jede Zahl ist das Mittel aus vier Rechnungen mit kaum merklich anderen Punktzahlen, deshalb steht der Bot hier bei 14,8 statt 15,3 %.
@@ -335,6 +449,8 @@ Jeweils ein Teil weggelassen, alles andere gleich, gerechnet mit den berichtigte
 - **Die Rangliste** sagt spätere Kursunterschiede schwach, aber messbar voraus: Der Zusammenhang mit der Rendite der nächsten 20 Tage beträgt 2 % (100 % wäre perfekt). Im weggeschlossenen Jahr war der Wert fast gleich hoch, ein Jahr ist dafür aber zu kurz, um sicher zu sein.
 
 Verdoppelt man die Handelskosten, sinkt der Ertrag um knapp 1 Punkt pro Jahr.
+
+**Gebühren eines echten Brokers sind nicht enthalten.** Der Bot gibt rund 650 Orders im Jahr und setzt das Konto dabei etwa 15-mal um. Gerechnet für 2015 bis 2021 käme er statt auf 18,0 % pro Jahr auf 16,6 %, wenn jede Order zusätzlich 0,1 % kostet, auf 14,9 % bei 0,25 % und nur noch auf 5,7 % bei 1 %. Mit 1.000 € stecken in einer Aktie nur rund 12 €. Schon 1 € Gebühr je Order wären dann etwa 8 %.
 
 ## Was nicht funktioniert hat
 

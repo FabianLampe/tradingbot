@@ -27,6 +27,8 @@ The development figures are flattering: about 130 variants were tried on those y
 
 **A language model as a rival.** Claude Sonnet got the same ranking, news and prices and decided freely once a week. From 2 November to 21 December 2026 it lost 11.4 %, the bot 9.9 %, the second strategy 17.3 % and the S&P 500 3.4 %. Seven weeks prove nothing, so Sonnet now has its own paper account as well.
 
+**Its own analyst.** A language model on this computer fills in a questionnaire for every press release with quarterly results, and a small learner works out day by day which answers matter for the price afterwards. In the learning years 2012 to 2021 its forecasts agree weakly, but measurably, with what happened. A check on 7,860 releases it had not been judged on before failed, though: the relation was half as strong and not certain enough, mostly because the analyst was badly wrong in autumn 2020. By the rules fixed beforehand the test years 2022 to 2026 therefore stay closed, and no account listens to it. A live record of its forecasts and a sixth paper account, "Bot mit Analyst" (bot with analyst), are built but switched off. Reading other company notices as well was tried on 6,000 random ones and brought nothing: by the time the exchange opens, the price has already reacted.
+
 ## How a decision is made
 
 1. **News.** Headlines, SEC reports (results, deals, trouble), insider purchases and quarterly accounts are collected up to 08:30 New York time. A finance language model (FinBERT) measures the tone, rules recognise events such as raised guidance, lawsuits or takeovers, and price targets are read by their numbers.
@@ -37,6 +39,7 @@ The development figures are flattering: about 130 variants were tried on those y
    The third goes up to three times the account in market exposure and buys gold on credit while it is above its 200-day average, less of it the more it swings.
    The fourth puts 70 % of the account into the best 15 shares and keeps them while they rank in the better half. After a downgrade, a lowered forecast, a slump on results or very bad news as a whole, a share has to rank in the best fifth, or it is sold at the next opening.
    The fifth works like the third, but its index part follows the Nasdaq-100. A share many investors bet against ranks lower. If more than a fifth of a company is already sold short, the bot stays out, and it counts a fee for borrowing popular shares. Bitcoin is bought like gold, usually for about 5 % of the account.
+   The sixth, if there is one, works like the bot, but for 20 trading days after a press release its ranking also counts what the analyst expects.
 5. **Second opinion.** A language model on your own computer comments on the news of every position. It only watches: its marks are recorded and compared with what happens, and they do not influence orders.
 
 ## Setup
@@ -61,14 +64,16 @@ No account or API key is needed. Optional settings (phone messages, language mod
 | `start.bat` | starts scheduler and dashboard on Windows; that is all you need |
 | `python scripts/scheduler.py` | runs everything at the right time and catches up on missed runs |
 | `streamlit run app/dashboard.py` | dashboard on http://localhost:8501: today's orders, the account, and what your money would have become since 2015, with or without a monthly savings plan: profit, portfolio, every trade with its reasons, and where the losses come from |
-| `python scripts/run_premarket.py` | morning run by hand: orders of all five strategies for the next opening |
+| `python scripts/run_premarket.py` | morning run by hand: orders of all strategies for the next opening |
 | `python scripts/run_daily.py` | evening run by hand: settles the day at real prices |
 | `python scripts/run_weekly.py` | weekly run by hand: new ticker symbols and companies |
+| `python scripts/training_status.py` | how far the training of the analyst is |
+| `python scripts/try_other_releases.py` | small trial: is it worth reading other company notices, too? (It is not.) |
 | `python scripts/sonnet.py lage` | what Sonnet sees before a decision; `handeln file.json` places its orders |
 | `python -m app.telegram_bot` | answers questions on Telegram |
 | `python -m pytest` | tests |
 
-Risk level, number of shares, short limit and costs are set in `config/bot.yaml`, those of the other strategies in `config/risiko.yaml`, `config/gold.yaml`, `config/langfristig.yaml` and `config/nasdaq.yaml`.
+Risk level, number of shares, short limit and costs are set in `config/bot.yaml`, those of the other strategies in `config/risiko.yaml`, `config/gold.yaml`, `config/langfristig.yaml`, `config/nasdaq.yaml` and `config/analyst.yaml`.
 
 ## Project layout
 
@@ -76,10 +81,10 @@ Risk level, number of shares, short limit and costs are set in `config/bot.yaml`
 src/
   data/        prices, news, SEC reports, accounts, insiders, short sales, trading calendar
   features/    one value per company and day for every signal
-  model/       ranking
+  model/       ranking, learner for press releases
   portfolio/   positions, costs, simulation
-  runtime/     daily runs, paper account, messages
-  explain/     reasons for every order, comments of the language model
+  runtime/     daily runs, paper account, messages, training and live record of the analyst
+  explain/     reasons for every order, comments of the language model, reading of press releases
 app/           dashboard, Telegram
 scripts/       entry points
 config/        settings
