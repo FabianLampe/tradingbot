@@ -18,6 +18,18 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import streamlit as st  # noqa: E402
 
+from app import fresh  # noqa: E402
+
+
+@st.cache_resource(show_spinner=False)
+def _code() -> dict:
+    """Which code is loaded, see app/fresh.py. It stays until the dashboard ends."""
+    return {}
+
+
+if fresh.renew(ROOT, _code()):
+    st.cache_data.clear()
+
 import config  # noqa: E402
 from app import charts  # noqa: E402
 from src.data import calendar, names, prices  # noqa: E402
@@ -45,9 +57,10 @@ IDEA = {strategies.BOT.name: "Viele kleine Positionen, Käufe und Leerverkäufe"
         strategies.RISK.name: "Wenige große Einsätze, bis zu alles in einer Aktie",
         strategies.GOLD.name: "Wie der Bot, dazu mehr Marktrisiko und Gold",
         strategies.HOLD.name: "Aktien über Monate halten, bei schlechten Nachrichten verkaufen",
-        strategies.NASDAQ.name: "Wie Bot mit Gold, aber mit Nasdaq-100 und etwas Bitcoin"}
+        strategies.NASDAQ.name: "Wie Bot mit Gold, aber mit Nasdaq-100 und etwas Bitcoin",
+        strategies.ANALYST.name: "Wie der Bot, hört aber auch auf den eigenen Analysten"}
 WITH = {strategies.BOT.name: "mit dem Bot", strategies.RISK.name: "mit vollem Risiko", strategies.GOLD.name: "mit dem Bot und Gold",
-        strategies.HOLD.name: "mit langfristigen Aktien", strategies.NASDAQ.name: "mit dem Nasdaq-Bot"}
+        strategies.HOLD.name: "mit langfristigen Aktien", strategies.NASDAQ.name: "mit dem Nasdaq-Bot", strategies.ANALYST.name: "mit Bot und Analyst"}
 # what was new to the untouched year, besides the ranking
 NEW = {strategies.RISK.name: "war nur die Regel für die Einsätze", strategies.GOLD.name: "waren nur das höhere Marktrisiko und das Gold",
        strategies.HOLD.name: "waren nur die Regeln zum Halten und Verkaufen",
@@ -57,9 +70,10 @@ AFTERWARDS = {strategies.BOT.name: "wurden fünf Fehler in den Daten berichtigt"
               strategies.HOLD.name: "wurden Schlagzeilen über andere Firmen aussortiert"}
 # what makes the years of the backtest look too good, beyond that the rules were developed there
 FLATTERED = {strategies.NASDAQ.name: "Nasdaq-100 und Bitcoin gehörten in diesen Jahren zu den größten Gewinnern. Ausgesucht wurden sie erst im "
-                                     "Nachhinein, das schönt die Zahlen zusätzlich. Von 2000 bis 2002 verlor der Nasdaq-100 mehr als 80 %."}
+                                     "Nachhinein, das schönt die Zahlen zusätzlich. Von 2000 bis 2002 verlor der Nasdaq-100 mehr als 80 %.",
+             strategies.ANALYST.name: "Dazu kommt: Bis Januar 2025 kann das Sprachmodell aus seinem Training wissen, wie es mit einer Firma weiterging."}
 COLOR = {strategies.BOT.name: "blue", strategies.RISK.name: "orange", strategies.GOLD.name: "gold", strategies.HOLD.name: "plum",
-         strategies.NASDAQ.name: "violet", strategies.SONNET.name: "aqua", "S&P 500": "grey"}                 # the same on every page
+         strategies.NASDAQ.name: "violet", strategies.ANALYST.name: "brown", strategies.SONNET.name: "aqua", "S&P 500": "grey"}      # the same on every page
 # yearly swing of an index: calm below the first number, a lot above the second (on as many days for both)
 SWING = {"SPY": (0.14, 0.20), "QQQ": (0.19, 0.27)}
 ALL_IN = "Immer alles in die beste Aktie"          # variant of the backtest
@@ -119,6 +133,11 @@ def company_names(s: Strategy | None = None) -> dict[str, str]:
 def plain(text: str) -> str:
     """Text of a language model or a news site: shown as it is, never as formatting."""
     return re.sub(r"([\\`*_{}\[\]()#+!|<>$~:-])", r"\\\1", str(text))
+
+
+def no_backtest() -> None:
+    st.info("Noch keine Rückrechnung vorhanden: `python scripts/run_backtest.py`"
+            + (". Was die Prognosen des Analysten dem Bot seit 2022 gebracht hätten, steht auf der Seite „Training“." if chosen() == strategies.ANALYST else ""))
 
 
 def opinions() -> pd.DataFrame:
@@ -648,7 +667,7 @@ def page_result() -> None:
 
     s, r = result(who, "summary.json"), result(who, "returns.parquet")
     if s is None or r is None:
-        st.info("Noch keine Rückrechnung vorhanden: `python scripts/run_backtest.py`")
+        no_backtest()
         return
     st.subheader("Rückrechnung: Was aus 1.000 € geworden wäre")
     unseen = next((k for k in s["variants"] if k.startswith("Unberührt")), None)
@@ -777,7 +796,7 @@ def page_review() -> None:
     t, r, daily, held, gains = (result(who, f"{x}.parquet") for x in ("trades", "returns", "daily", "portfolio", "gains"))
     f = about_ranking(who, "forecast.parquet")
     if any(x is None for x in (t, f, r, daily, held, gains)):
-        st.info("Noch keine Rückrechnung vorhanden: `python scripts/run_backtest.py`")
+        no_backtest()
         return
     text = ("**Zurückgerechnet, kein echtes Geld.** Der heutige Bot entscheidet hier an jedem Tag nur mit dem, was damals um 08:30 Uhr "
             "New Yorker Zeit öffentlich war. Entwickelt wurde er aber an den Jahren 2015 bis 2025, das Ergebnis ist also geschönt. "
@@ -1069,7 +1088,7 @@ def page_losses() -> None:
     else:
         daily, t = result(who, "daily.parquet"), result(who, "trades.parquet")
         if daily is None or t is None:
-            st.info("Noch keine Rückrechnung vorhanden: `python scripts/run_backtest.py`")
+            no_backtest()
             return
         st.markdown("**Zurückgerechnet, kein echtes Geld.** Die Beträge gelten für das Geld, das du hier einträgst.")
         asked = ask_money(daily.index)
@@ -1172,7 +1191,7 @@ def page_losses() -> None:
 
 def page_learned() -> None:
     st.title("Was die KI gelernt hat")
-    s, trust = result(chosen(), "summary.json"), load(LIVE / "trust.parquet")
+    s, trust = about_ranking(chosen(), "summary.json"), load(LIVE / "trust.parquet")
     trust = load(OUT / "trust.parquet") if trust is None else trust
     if s is None or trust is None:
         need_plan()
@@ -1387,7 +1406,64 @@ def show_exam() -> None:
         "what": st.column_config.TextColumn("Was es dem Bot gebracht hätte", width=300), "per_year": st.column_config.NumberColumn("pro Jahr", format="percent"),
         "loss": st.column_config.NumberColumn("Größter Verlust", format="percent"), "cost": st.column_config.NumberColumn("Handelskosten pro Jahr", format="percent")})
     st.caption(f"Vom {pd.Timestamp(b['from']):%d.%m.%Y} bis {pd.Timestamp(b['to']):%d.%m.%Y} nach Kosten, im Mittel aus {b['times']} Rechnungen. "
-               + ("Nach den festen Regeln lohnt sich ein eigenes Übungskonto." if r["worth_an_account"] else "Nach den festen Regeln lohnt sich kein eigenes Übungskonto."))
+               + (f"Nach den festen Regeln lohnt sich ein eigenes Übungskonto. Es heißt „{strategies.ANALYST.name}“ und ist ab dem nächsten Lauf dabei."
+                  if r["worth_an_account"] else "Nach den festen Regeln lohnt sich kein eigenes Übungskonto."))
+
+
+def show_record() -> None:
+    """What the analyst wrote down before the opening, and what came of it. Runs only once the exam is passed, see runtime/record.py."""
+    title, exam, r, d = "**6. Das Live-Protokoll**", load(ANALYST / "hidden.json"), load(ANALYST / "live.json"), load(ANALYST / "live.parquet")
+    if exam is None or exam["verdict"] != "bestanden":
+        st.markdown(f"{title} – " + ("startet nur, wenn er die Prüfung besteht. Dann schreibt er jede Prognose vor der Eröffnung auf, und 20 Börsentage später "
+                                     "wird nachgesehen, ob sie stimmte." if exam is None else "bleibt aus, weil die Prüfung nicht bestanden ist."))
+        return
+    if r is None or d is None:
+        st.markdown(f"{title} – beginnt mit dem nächsten Lauf des Bots.")
+        return
+    rule, full = r["rule"], r["full_months"]
+    st.markdown(f"{title} – " + {
+        "läuft": f":blue[**läuft**], erstes Urteil nach {rule['first']} vollen Monaten", "noch offen": f":orange[**noch offen**], letztes Urteil nach {rule['last']} vollen Monaten",
+        "bestätigt": f":green[**bestätigt**] nach {r['after']} Monaten", "nicht bestätigt": f":red[**nicht bestätigt**] nach {r['after']} Monaten"}[r["verdict"]])
+    if r["problem"]:
+        st.warning(r["problem"], icon="⚠️")
+    k = st.columns(4)
+    k[0].metric("Aufgeschrieben", number(r["forecasts"]), help="Prognosen, die vor der Eröffnung ihres Tages feststanden. Nur sie zählen.")
+    k[1].metric("Schon überprüft", number(r["judged"]), help="Bei ihnen sind die 20 Börsentage vorbei.")
+    k[2].metric("Verpasst", number(r["too_late"]), help="Meldungen, die nicht oder erst nach der Eröffnung gelesen wurden, zum Beispiel weil der PC aus war.")
+    k[3].metric("Volle Monate", f"{full} von {rule['first'] if full < rule['first'] else rule['last']}")
+    if r["main"]["ic"] is not None:
+        show_quality([(f"Fassung {exam['main']}, sie zählt", r["main"]), (f"Fassung {3 - exam['main']} zum Vergleich", r["other"])])
+        if r["verdict"] in ("läuft", "noch offen"):
+            st.caption("Nur ein Zwischenstand. In einzelnen Monaten ist fast alles Zufall.")
+    st.caption(f"Bestätigt ist er ab {percent(rule['ic'], False)} Zusammenhang mit einem t-Wert ab {number(rule['t'], 1)}, gescheitert, wenn der Zusammenhang nach {rule['first']} Monaten "
+               f"unter null liegt. Dazwischen läuft es bis zum letzten Urteil weiter. Diese Regel steht seit dem 25.12.2026 fest, vor dem Ergebnis der Prüfung.")
+    if d.empty:
+        return
+    d = d[d["in_time"] == 1].sort_values(["day", "expected"], ascending=False)
+    with st.expander(f"Die neuesten Prognosen ({number(min(len(d), 300))} von {number(len(d))})"):
+        called, d = _names(), d.head(300)
+        st.dataframe(pd.DataFrame({"day": pd.to_datetime(d["day"]), "symbol": d["symbol"], "name": [called.get(x, x) for x in d["symbol"]],
+                                   "expected": d["expected"], "ret": d["ret"]}), hide_index=True, placeholder="noch offen", column_config={
+            "day": st.column_config.DateColumn("Eröffnung am", format="DD.MM.YYYY", width=100), "symbol": st.column_config.TextColumn("Kürzel", width=70),
+            "name": st.column_config.TextColumn("Firma", width=230), "expected": st.column_config.NumberColumn("Erwartet", format="percent", width=90),
+            "ret": st.column_config.NumberColumn("Eingetroffen", format="percent", width=100)})
+        st.caption("Beides für die 20 Börsentage ab der Eröffnung und im Vergleich zu ähnlichen Aktien. Eine einzelne Prognose liegt oft daneben, es zählt der Schnitt aus Tausenden.")
+
+
+def show_trial(place: str) -> None:
+    """Would it help to read the other notices of the companies as well? A small sample tells, see scripts/try_other_releases.py."""
+    title, r, read = f"**{place}Kleine Stichprobe**", load(ANALYST / "other_releases.json"), load(config.DATA_DIR / "raw" / "press_other" / "answers.parquet")
+    if r is not None:
+        m = r["main"]
+        st.markdown(f"{title} – mehr zu lesen " + (":green[**lohnt sich**]" if r["worth_reading_all"] else ":red[**lohnt sich nicht**]"))
+        st.caption(f"Zusammenhang {percent(m['ic'])} mit einem t-Wert von {number(m['t'], 1)} aus {number(m['notices'])} Meldungen über Verträge, Übernahmen, Studien und Ähnliches. "
+                   f"Verlangt waren {percent(r['rule']['ic'], False)} mit einem t-Wert ab {number(r['rule']['t'], 1)}. Mit vertauschten Antworten sind es {percent(r['mixed_up']['ic'])}.")
+    elif not progress.running("other_releases.lock"):
+        st.markdown(f"{title} – angehalten. Weiter geht es mit `python scripts/try_other_releases.py --read`")
+    elif read is None:
+        st.markdown(f"{title} – 6.000 andere Meldungen, etwa über Verträge, Übernahmen und Studien. Sie werden nach der Prüfung gelesen und zeigen, ob es sich lohnt, mehr zu lesen.")
+    else:
+        st.markdown(f"{title} – :blue[**liest**] andere Meldungen, etwa über Verträge, Übernahmen und Studien: {number(len(read))} von 6.000")
 
 
 def something_left(learn: progress.Step) -> bool:
@@ -1429,11 +1505,13 @@ def training_now() -> None:
     if learn.note:
         st.info(learn.note)
     show_learning(max(0, learn.total - learn.done))
-    if show_gate():
+    if held := show_gate():
         show_step(4, hidden, "startet nach der Gegenprobe von allein")
         if hidden.note:
             st.info(hidden.note)
         show_exam()
+        show_record()
+    show_trial("7. " if held else "")
     with st.expander("Geladene Texte nach Jahr"):
         d = years.sort_values("year").assign(part=lambda x: (x["done"] / x["total"]).clip(upper=1), year=lambda x: x["year"].astype(str))
         st.dataframe(d[["year", "part", "done", "total"]], hide_index=True, height="content", column_config={
@@ -1455,6 +1533,7 @@ def page_training() -> None:
 # ------------------------------------------------------------------- app ----
 
 st.set_page_config(page_title="Trading-Bot", page_icon="📈", layout="wide")
+strategies.update()                                # the exam of the analyst may have ended while the dashboard was running
 page = st.navigation([
     st.Page(page_today, title="Heute", icon=":material/today:", default=True),
     st.Page(page_account, title="Depot", icon=":material/account_balance_wallet:", url_path="depot"),

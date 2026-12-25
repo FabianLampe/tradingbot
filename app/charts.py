@@ -13,10 +13,10 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-LIGHT = dict(blue="#257de0", orange="#f47230", aqua="#00b894", gold="#896a01", plum="#a01889", violet="#5219cd", red="#ec4647", ink="#191919",
+LIGHT = dict(blue="#257de0", orange="#f47230", aqua="#00b894", gold="#896a01", plum="#a01889", violet="#5219cd", brown="#5d3a1a", red="#ec4647", ink="#191919",
              soft="#666666", grid="#e7e7e7", axis="#c2c2c2", grey="#8a8a8a", surface="#ffffff", mid="#efefef",
              ramp=["#ffffff", "#cce3fd", "#84b9f3", "#338ced", "#1b64be", "#0e3d7e"])
-DARK = dict(blue="#338ced", orange="#e76624", aqua="#00a888", gold="#92600b", plum="#bb3aa9", violet="#7332fd", red="#eb6263", ink="#efefef",
+DARK = dict(blue="#338ced", orange="#e76624", aqua="#00a888", gold="#92600b", plum="#bb3aa9", violet="#7332fd", brown="#e8d44d", red="#eb6263", ink="#efefef",
             soft="#9c9c9c", grid="#303030", axis="#474747", grey="#8a8a8a", surface="#191919", mid="#383838",
             ramp=["#191919", "#0e3d7e", "#1757ac", "#257de0", "#6aabf1", "#cce3fd"])
 FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif'
