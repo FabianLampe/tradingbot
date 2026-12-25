@@ -1,0 +1,26 @@
+# Einstellungen für "Bot mit Analyst". Festgelegt am 25.12.2026, BEVOR das Ergebnis der Prüfung feststand.
+#
+# Alles ist gleich wie beim Bot (bot.yaml), dazu kommt nur eines: Hat eine Firma ihre Quartalszahlen veröffentlicht,
+# zählt 20 Börsentage lang mit, was der eigene Analyst nach dem Lesen der Pressemitteilung erwartet. Gerechnet wird
+# genau wie in der Prüfung. Das Konto gibt es nur, wenn der Analyst die Prüfung besteht und sie es lohnend findet.
+
+analyst: 1.0               # so stark zählen seine Prognosen: 1.0 = wie in der Prüfung, 0 = gar nicht
+
+risk_level: 2.0            # Marktrisiko, siehe bot.yaml
+
+# Aktienauswahl
+shares_per_side: 25
+min_share_of_picks: 0.30
+max_share_of_picks: 0.50
+max_short: 0.50
+short_risk: 0.08
+
+etf_lever: 3
+trade_weekday: null
+
+# Kosten, mit denen gerechnet wird
+cfd_interest: 0.03
+cost_factor: 1.0
+
+# Übungskonto
+start_capital: 1000

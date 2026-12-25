@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from src.german import percent
-from src.model.ranking import CLIP, FAST_REACH, SELLERS, SLOW_RATE, Ranking, speed
+from src.model.ranking import ANALYST, CLIP, FAST_REACH, SELLERS, SLOW_RATE, Ranking, speed
 from src.portfolio import hold
 from src.portfolio.builder import HORIZON, SMALLEST_BET
 
@@ -26,6 +26,7 @@ WHAT = {
     "Verwässerung": "neue Aktien ausgegeben oder zurückgekauft, Alter der Firma",
     "Saison & Umsatz": "gleicher Monat in früheren Jahren, ungewöhnlicher Handel",
     SELLERS: "wie viele Anleger mit Leerverkäufen gegen die Firma wetten",
+    ANALYST: "was er nach dem Lesen der letzten Pressemitteilung erwartet",
 }
 
 
@@ -35,9 +36,11 @@ FACTS = ("off_high", "res_5", "earn_age", "ear", "surprise", "tone_21", "tone_ch
 
 def contributions(r: Ranking, t: int, horizon: int = 40) -> dict[str, np.ndarray]:
     """Points per group and company on row `t`; 1 point = one standard deviation of the total."""
-    raw = {g: np.nan_to_num(v[t]) * (SLOW_RATE * horizon if speed(g) == "slow" else FAST_REACH)
+    raw = {g: np.nan_to_num(v[t]) * (1.0 if g == ANALYST else SLOW_RATE * horizon if speed(g) == "slow" else FAST_REACH)
            for g, v in r.parts.items()}
     total = SLOW_RATE * horizon * np.clip(r.slow[t], -CLIP, CLIP) + FAST_REACH * np.clip(r.fast[t], -CLIP, CLIP)
+    if r.extra is not None:
+        total = total + r.extra[t]
     unit = float(np.nanstd(total)) or 1.0
     return {g: v / unit for g, v in raw.items()}
 
@@ -72,7 +75,7 @@ def facts(x, t, j=None) -> pd.DataFrame:
 
 
 def phrase(g: str, up: bool, v: pd.Series, friends: list[str]) -> str:
-    ok = lambda k: np.isfinite(v[k])
+    ok = lambda k: np.isfinite(v.get(k, np.nan))
     if g == "Trend":
         if ok("year"):
             return f"Kurs {_pct(v.year)} in einem Jahr" + (f", {abs(v.off_high) * 100:.0f} % unter dem Hoch"
@@ -99,6 +102,12 @@ def phrase(g: str, up: bool, v: pd.Series, friends: list[str]) -> str:
         if ok("own_5") and (v.own_5 < 0) == up and abs(v.own_5) > 0.01:
             return f"in 5 Tagen {_pct(v.own_5, 1)} gegenüber Markt und Branche, Gegenbewegung wahrscheinlich"
         return "zuletzt zu stark gefallen" if up else "zuletzt zu stark gestiegen"
+    if g == ANALYST:
+        text = f"Analyst: Pressemitteilung {'gut' if up else 'schlecht'}"
+        if ok("analyst") and (v["analyst"] > 0) == up:
+            when = "von heute" if v["analyst_age"] < 1 else f"vor {_count(v['analyst_age'], 'Börsentag', 'Börsentagen')}"
+            text += f" ({when}, {_pct(v['analyst'], 1)} in einem Monat erwartet)"
+        return text
     if g == SELLERS:
         part = f"{percent(v.sold_short, False)} der Aktien leerverkauft" if ok("sold_short") else ""
         if not up and ok("cover") and v.cover >= 2:

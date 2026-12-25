@@ -67,6 +67,10 @@ VARIANTS: dict[str, dict[str, tuple[dict, str, bool]]] = {
         "Ohne Bitcoin": ({"coin": 0.0}, "voll", False),
         "Ohne Gold": ({"gold": 0.0}, "voll", False),
         "Doppelte Leihgebühr": ({"borrow": 1.0}, "voll", False)},
+    strategies.ANALYST.name: {
+        strategies.ANALYST.name: ({}, "voll", False),
+        "Ohne Analyst": ({"analyst": 0.0}, "voll", False),
+        "Ohne Leerverkäufe": ({"short_book": 0.0}, "voll", False)},
 }
 # Each strategy 20 times more, each time with scores that are nudged by 2 % of their usual spread. At the
 # edge of the lists other shares win, and the spread of the results shows how much of them is luck.
@@ -74,9 +78,24 @@ NUDGE = 0.02
 LUCK = {f"Zufall {i}": ({}, "voll", False, i) for i in range(1, 21)}
 
 
+def voice(rules) -> tuple[float, float]:
+    """What a strategy listens to besides the common ranking: weight of the short sellers and of the own analyst."""
+    return rules.sellers, rules.analyst
+
+
 def score_of(r: ranking.Ranking) -> np.ndarray:
     """One number per company for choosing shares: slow signals plus timing."""
     return r.alpha(np.ones_like(r.slow), 40)
+
+
+def listen(r: ranking.Ranking, x, sellers: float, analyst: float) -> ranking.Ranking:
+    """The common ranking with these voices, see voice(). What the analyst expected stands in src/runtime/record.py."""
+    if sellers:
+        r = ranking.with_short_sellers(r, x.feats, x.ok, sellers)
+    if analyst:
+        from src.runtime import record
+        r = ranking.with_analyst(r, analyst * record.grid(record.forecasts(), x.m))
+    return r
 
 
 def nudged(score: np.ndarray, seed: int) -> np.ndarray:
@@ -94,7 +113,7 @@ def _worker(job: tuple) -> tuple[pd.DataFrame, np.ndarray | None]:
     m = SimpleNamespace(ao=arr["ao"], ac=arr["ac"], adv=arr["adv"], sector=np.asarray(arr["sector"]),
                         bench=bench, days=bench.index, shape=arr["ac"].shape)
     ok = np.asarray(arr["ok"]) & (np.asarray(arr["sp500"]) if sp_only else True)
-    score = np.load(p / f"score_{rules.sellers if which == 'voll' else which}.npy")
+    score = np.load(p / f"score_{voice(rules) if which == 'voll' else which}.npy")
     res = simulator.simulate(m, nudged(score, seed[0]) if seed else score, ok, arr["ivol"], start, m.shape[0], c.costs,
                              rules, c.weekday, np.asarray(arr["rf"]), legs=pd.read_pickle(p / "legs.pkl"),
                              news=np.load(p / "news.npy", mmap_mode="r") if rules.own else None,
@@ -104,7 +123,7 @@ def _worker(job: tuple) -> tuple[pd.DataFrame, np.ndarray | None]:
 
 def simulate_all(x, scores: dict, news: np.ndarray, workers: int = 8) -> dict[str, tuple[dict[str, pd.DataFrame], np.ndarray]]:
     """Every variant in its own process; strategy -> ({name: daily table}, weights of the strategy itself).
-    `scores`: the full ranking per weight of the short sellers in it (0.0 = without them), and the one without news."""
+    `scores`: the full ranking per voice() of the strategies, and the one without news."""
     m = x.m
     start = int(m.days.searchsorted(pd.Timestamp(START)))
     with tempfile.TemporaryDirectory(prefix="tradingbot_") as folder:
@@ -189,7 +208,7 @@ def _save(s: Strategy, x, r: ranking.Ranking, score: np.ndarray, news: np.ndarra
     review.portfolio(mine, weights[:n], own, start, rules, trades, ends).to_parquet(out / "portfolio.parquet", index=False)
     review.pieces(x.m, weights[:n], equity, start, [k + 1 for k in ends]).to_parquet(out / "gains.parquet", index=False)
     (out / "summary.json").write_text(json.dumps(result, ensure_ascii=False, indent=1, default=float), encoding="utf-8")
-    if rules.sellers or s is strategies.BOT:                 # how good this ranking was; the others follow the one of the bot
+    if any(voice(rules)) or s is strategies.BOT:             # how good this ranking was; the others follow the one of the bot
         quality[quality.index >= START].to_parquet(out / "signals.parquet")
         review.forecast_check(x, r, score, start).to_parquet(out / "forecast.parquet", index=False)
     return result
@@ -198,12 +217,12 @@ def _save(s: Strategy, x, r: ranking.Ranking, score: np.ndarray, news: np.ndarra
 def run(x, r: ranking.Ranking, r_without: ranking.Ranking, out: Path = OUT) -> dict[str, dict]:
     """All strategies; returns the summary of each."""
     start = int(x.m.days.searchsorted(pd.Timestamp(START)))
-    weight = {s: settings.load(s.config).rules.sellers for s in strategies.ALL}
-    heard = {w: ranking.with_short_sellers(r, x.feats, x.ok, w) if w else r for w in {0.0, *weight.values()}}
-    scores = {w: score_of(q) for w, q in heard.items()}
+    voices = {s: voice(settings.load(s.config).rules) for s in strategies.ALL}
+    heard = {(sellers, analyst): listen(r, x, sellers, analyst) for sellers, analyst in {(0.0, 0.0), *voices.values()}}
+    scores = {v: score_of(q) for v, q in heard.items()}
     news = hold.bad_news(headlines.events_of_the_past(x.m.days, x.m.ids), x.feats, x.ok, r.parts["Nachrichten"], start)
     played = simulate_all(x, scores | {"ohne_news": score_of(r_without)}, news)
-    spy, quality = simulator.benchmark(x.m), {w: signal_quality(x, q) for w, q in heard.items()}
-    results = {s.name: _save(s, x, heard[w], scores[w], news, *played[s.name], spy, quality[w], out / s.results) for s, w in weight.items()}
+    spy, quality = simulator.benchmark(x.m), {v: signal_quality(x, q) for v, q in heard.items()}
+    results = {s.name: _save(s, x, heard[v], scores[v], news, *played[s.name], spy, quality[v], out / s.results) for s, v in voices.items()}
     r.weights.to_parquet(out / "trust.parquet", index=False)
     return results

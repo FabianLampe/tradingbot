@@ -18,7 +18,7 @@ Slow signals decide what to hold, fast ones mainly when to buy or sell.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pandas as pd
@@ -33,6 +33,7 @@ FAST_REACH = 0.018                   # the same for the fast score, summed over 
 CLIP = 3.0
 FIRST = "2013-01-02"
 SELLERS = "Leerverkäufer"            # a voice that only some strategies listen to, see with_short_sellers()
+ANALYST = "Eigener Analyst"          # another one, see with_analyst()
 
 
 def speed(group: str) -> str:
@@ -45,11 +46,12 @@ class Ranking:
     fast: np.ndarray
     parts: dict[str, np.ndarray]     # contribution of each group to its score
     weights: pd.DataFrame            # what the model believes: one row per quarter and signal
+    extra: np.ndarray | None = None  # expected return per unit of volatility that comes on top, see with_analyst()
 
     def alpha(self, ivol: np.ndarray, horizon: int) -> np.ndarray:
         """Expected company-specific return over `horizon` days."""
         z = SLOW_RATE * horizon * np.clip(self.slow, -CLIP, CLIP) + FAST_REACH * np.clip(self.fast, -CLIP, CLIP)
-        return z * ivol
+        return (z if self.extra is None else z + self.extra) * ivol
 
 
 def with_short_sellers(r: Ranking, feats: Mapping[str, np.ndarray], ok: np.ndarray, weight: float) -> Ranking:
@@ -61,7 +63,13 @@ def with_short_sellers(r: Ranking, feats: Mapping[str, np.ndarray], ok: np.ndarr
     known = np.flatnonzero(np.abs(np.nan_to_num(v)).max(axis=1) > 0)
     part = np.full(ok.shape, np.nan, np.float32)
     part[known] = weight * (v[known] - np.nanmean(v[known], axis=1, keepdims=True)) / np.nanstd(v[known], axis=1, keepdims=True)
-    return Ranking(slow=r.slow + np.nan_to_num(part), fast=r.fast, parts={**r.parts, SELLERS: part}, weights=r.weights)
+    return replace(r, slow=r.slow + np.nan_to_num(part), parts={**r.parts, SELLERS: part})
+
+
+def with_analyst(r: Ranking, extra: np.ndarray) -> Ranking:
+    """The ranking plus what the own analyst expects after a press release (src/runtime/record.py). `extra` [day, company]
+    is 0 for all companies without a recent one."""
+    return replace(r, extra=extra, parts={**r.parts, ANALYST: extra})
 
 
 def quarter_starts(days: pd.DatetimeIndex, first: int) -> list[int]:

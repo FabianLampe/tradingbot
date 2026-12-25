@@ -103,6 +103,13 @@ def test_a_strategy_without_a_plan_gets_one_at_once(bot):
     assert jobs.catch_up(at("2026-12-22 12:00")) == "evening"
 
 
+def test_the_account_of_the_analyst_is_noticed_while_the_scheduler_runs(bot):
+    decide("2026-12-22", "2026-12-22 08:33")
+    assert jobs.catch_up(at("2026-12-22 12:00")) is None
+    strategies.EXAM.write_text(json.dumps({"worth_an_account": True}), encoding="utf-8")
+    assert jobs.catch_up(at("2026-12-22 12:00")) == "evening" and strategies.ALL[-1] is strategies.ANALYST
+
+
 @pytest.mark.parametrize("code, ok, told", [("print('läuft')", True, []), ("raise SystemExit(1)", False, []),
                                             ("import os; os._exit(7)", False, ["abgestürzt (Code 7)"]),
                                             ("import time; time.sleep(60)", False, ["Minuten abgebrochen"])])

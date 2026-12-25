@@ -9,7 +9,7 @@ import pytest
 
 from src.explain import headlines, reasons, review
 from src.features import panel
-from src.model.ranking import SELLERS, Ranking, speed
+from src.model.ranking import ANALYST, SELLERS, Ranking, speed
 from src.portfolio import hold, savings, settings, simulator, strategies
 from src.portfolio.builder import Costs, Rules
 
@@ -34,7 +34,7 @@ def look(m, signal) -> SimpleNamespace:
 def ranking(market) -> Ranking:
     g = np.random.default_rng(5)
     T, N = market.shape
-    groups = [k for k in reasons.WHAT if k != SELLERS]                                    # the ranking most strategies follow
+    groups = [k for k in reasons.WHAT if k not in (SELLERS, ANALYST)]                    # the ranking most strategies follow
     taste, noise = g.normal(0, 0.5, (len(groups), N)), 0.15
     parts = {k: (taste[i] + g.normal(0, noise, (T, N))).astype(np.float32) for i, k in enumerate(groups)}
     std = lambda s: (lambda v: (v - v.mean(1, keepdims=True)) / v.std(1, keepdims=True))(sum(v for k, v in parts.items() if speed(k) == s))

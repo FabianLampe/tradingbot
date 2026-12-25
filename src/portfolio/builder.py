@@ -73,6 +73,8 @@ class Rules:
     # few big bets instead of a broad long book
     bet: float = 0.0                # stake per share as a fraction of Kelly's formula, 0 = off
     credit: float = 0.0             # this much may be borrowed to bring the core to its target
+    # ranking
+    analyst: float = 0.0            # weight of the forecasts of the own analyst in the score, 1 = as in its exam, 0 = off
     # account
     margin_rate: float = 0.20       # ESMA: 20 % margin for share CFDs
     margin_buffer: float = 2.0      # cash kept per euro of margin

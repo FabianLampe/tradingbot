@@ -196,6 +196,80 @@ def test_trouble_in_one_account_does_not_stop_the_others(planned, monkeypatch):
     assert paper.load_state(strategies.RISK.account).day == "2026-03-06" and paper.load_state(strategies.BOT.account).day is None
 
 
+def test_what_comes_before_the_decision(planned, monkeypatch):
+    """The analyst reads with the new prices and before the first decision, but only if there is one to make."""
+    heard, before = [], lambda: planned.append("liest") or ["Ollama antwortet nicht"]
+    monkeypatch.setattr(daily, "decide", lambda which, log, warnings: (heard.extend(warnings) or planned.extend(s.name for s in which) or [], []))
+    daily.run(lambda m: None, before=before)
+    assert planned == ["liest", *(s.name for s in strategies.ALL)] and heard == ["Ollama antwortet nicht"]
+    monkeypatch.setattr(calendar, "last_session", lambda now=None: DAYS[-1])
+    monkeypatch.setattr(calendar, "next_open", lambda now=None: DAYS[-1] + pd.Timedelta(days=5))
+    for s in strategies.ALL:
+        paper.place_orders("2026-03-09", [order("A", 100.0, "2026-03-06")], "vorher", s.account)
+    monkeypatch.setattr(calendar, "last_session", lambda now=None: DAYS[-1])
+    planned.clear()
+    daily.run(lambda m: None, before=before)
+    assert planned == []                                                               # all orders are in the market
+
+
+@pytest.fixture
+def deciding(market, signal, monkeypatch, tmp_path):
+    """The real decide() with an invented ranking; the orders of every strategy are only noted down with the score they come from."""
+    from src.model.ranking import Ranking
+    from src.runtime import record
+    score, ok, ivol = signal
+    t, m = 600, market
+    x = SimpleNamespace(m=SimpleNamespace(days=m.days[:t + 1], ids=m.ids, shape=(t + 1, len(m.ids))), ok=ok[:t + 1], ivol=ivol[:t + 1], y=None, news=pd.DataFrame({"t": [t]}),
+                        feats={"short_part": np.zeros((t + 1, len(m.ids)), np.float32), "short_ratio": np.zeros((t + 1, len(m.ids)), np.float32)})
+    r = Ranking(score[:t + 1], np.zeros_like(score[:t + 1]), {}, pd.DataFrame({"date": [1]}))
+    seen, told = {}, {}
+
+    def snapshot(x, q, t, say=None):
+        told[id(q)] = say
+        return pd.DataFrame({"symbol": m.ids, "score": q.alpha(np.ones(q.slow.shape, np.float32), 40)[t], "slow": q.slow[t], "fast": q.fast[t]}), pd.DataFrame({"a": ["x"]})
+
+    def orders(s, x, q, t, ranked, recent, trade_day, log):
+        seen[s.name] = q.alpha(np.ones(q.slow.shape, np.float32), 40)[t]
+        return {"orders": 0, "warnings": []}
+
+    for name, value in {"_bridge_gaps": lambda *a: None, "_snapshot": snapshot, "_orders": orders, "_recent_news": lambda x, t: pd.DataFrame({"symbol": ["x"]}), "LIVE": tmp_path}.items():
+        monkeypatch.setattr(daily, name, value)
+    monkeypatch.setattr(daily.model_input, "build", lambda read: x)
+    monkeypatch.setattr(daily.table, "make_table", lambda x: None)
+    monkeypatch.setattr(daily.ranking, "rank_companies", lambda *a: r)
+    monkeypatch.setattr(daily.ranking, "with_short_sellers", lambda r, feats, ok, w: type(r)(r.slow + w, r.fast, r.parts, r.weights))
+    monkeypatch.setattr(record, "forecasts", lambda: pd.DataFrame({"symbol": ["F003"], "day": [m.days[t]], "points": [0.5]}))
+    return seen, told, score[t]
+
+
+def test_only_the_new_account_hears_the_analyst(deciding, monkeypatch, tmp_path):
+    seen, told, score = deciding
+    five = strategies.ALL
+    plans, failed = daily.decide(five, lambda s: None)
+    before = dict(seen)
+    assert not failed and len(plans) == 5 and not (tmp_path / strategies.ANALYST.ranking).exists()
+    monkeypatch.setattr(strategies, "ALL", (*five, strategies.ANALYST))
+    plans, failed = daily.decide(strategies.ALL, lambda s: None)
+    assert not failed and [s.name for s, _ in plans][-1] == "Bot mit Analyst"
+    for name, v in before.items():
+        np.testing.assert_array_equal(seen[name], v)
+    gap = seen["Bot mit Analyst"] - seen["Bot"]
+    assert gap[3] == pytest.approx(0.5 * np.sqrt(20)) and np.count_nonzero(gap) == 1
+    history = pd.read_parquet(next((tmp_path / "history").glob("*.parquet")))
+    assert {"score", "score_nasdaq", "score_bot_mit_analyst"} <= set(history) and "score_." not in history
+    a, b = (pd.read_parquet(tmp_path / f).set_index("symbol")["score"] for f in ("ranking.parquet", strategies.ANALYST.ranking))
+    assert (a != b).sum() == 1 and [t for t in told.values() if t is not None][0].index.tolist() == ["F003"]
+
+
+def test_without_the_forecasts_only_the_new_account_stops(deciding, monkeypatch):
+    from src.runtime import record
+    monkeypatch.setattr(strategies, "ALL", (*strategies.ALL, strategies.ANALYST))
+    monkeypatch.setattr(record, "forecasts", lambda: (_ for _ in ()).throw(OSError("fehlt")))
+    said = []
+    plans, failed = daily.decide(strategies.ALL, said.append)
+    assert [s.name for s, _ in plans] == [s.name for s in strategies.ALWAYS] and len(failed) == 1 and any("Bot mit Analyst" in x for x in said)
+
+
 def test_a_strategy_whose_orders_are_in_the_market_waits(planned, monkeypatch):
     monkeypatch.setattr(calendar, "last_session", lambda now=None: DAYS[0])             # nothing can be settled yet
     monkeypatch.setattr(calendar, "next_open", lambda now=None: DAYS[2])

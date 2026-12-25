@@ -18,7 +18,7 @@ from src import machine
 from src.data import calendar, listings, refresh
 from src.explain import analyst
 from src.portfolio import strategies
-from src.runtime import daily, notify, paper
+from src.runtime import daily, notify, paper, record
 
 LOG = config.JOURNAL_DIR / "bot.log"
 LOCK = config.JOURNAL_DIR / "run.lock"
@@ -102,11 +102,30 @@ def start(script: str, name: str, minutes: int) -> bool:
     return code == 0
 
 
+def read_new() -> list[str]:
+    """Before a decision the own analyst reads what companies published since the last run. A program of its own, because
+    the orders have to be written down in time whatever happens there. Returns warnings."""
+    if not record.on():
+        return []
+    try:
+        left = (record.opening(calendar.next_open()) - pd.Timestamp.now(tz=calendar.NY)).total_seconds() / 60 - 12
+        if left < 3:
+            return ["Eigener Analyst: Vor der Eröffnung war keine Zeit mehr zum Lesen"]
+        if start("read_new_releases.py", "Eigener Analyst", int(min(40, left))):
+            problem = (record.status() or {}).get("problem")
+        else:
+            problem = "Das Lesen ist fehlgeschlagen, es zählen nur die Prognosen der Tage davor"
+    except Exception as e:  # noqa: BLE001  the other accounts do not need it
+        problem = f"{type(e).__name__}: {e}"
+    analyst.unload()                                 # also if it was stopped in the middle: the ranking needs the graphics card
+    return [f"Eigener Analyst: {problem}"] if problem else []
+
+
 def morning(update: bool = True, comments: bool = True) -> bool:
     """Orders for the next opening auction, with the news of the night."""
     def job() -> None:
         analyst.unload()                         # free the graphics card
-        plans = daily.run(log, update)
+        plans = daily.run(log, update, before=read_new)
         if not plans:
             return
         notify.send("\n\n".join(notify.orders_text(s, plan) for s, plan in plans))
@@ -121,7 +140,7 @@ def evening(update: bool = True) -> bool:
     """Settle the day and prepare a provisional plan in case tomorrow's run fails."""
     def job() -> None:
         analyst.unload()
-        if daily.run(log, update):
+        if daily.run(log, update, before=read_new):
             notify.send("\n\n".join(notify.account_text(s) for s in daily.active()))
     return _guarded("Abendlauf", job)
 
@@ -139,6 +158,7 @@ def weekly() -> bool:
 
 def catch_up(now: pd.Timestamp | None = None) -> str | None:
     """Which job was missed while the computer was off?"""
+    strategies.update()                              # the scheduler runs for weeks
     now = pd.Timestamp.now(tz=calendar.NY) if now is None else now.tz_convert(calendar.NY)
     today = now.tz_localize(None).normalize()
     minutes = now.hour * 60 + now.minute

@@ -18,13 +18,15 @@ from src.portfolio import strategies               # noqa: E402
 @pytest.fixture(autouse=True)
 def invented_accounts(monkeypatch, tmp_path):
     """No test may ever touch a real paper account."""
-    own = tuple(replace(s, account=tmp_path / s.account.name) for s in strategies.ALL)
+    monkeypatch.setattr(strategies, "EXAM", tmp_path / "hidden.json")                            # whatever the real exam said
+    own = tuple(replace(s, account=tmp_path / s.account.name) for s in strategies.ALWAYS)
     monkeypatch.setattr(strategies, "ALL", own)
     monkeypatch.setattr(strategies, "BOT", own[0])
     monkeypatch.setattr(strategies, "RISK", own[1])
     monkeypatch.setattr(strategies, "GOLD", own[2])
     monkeypatch.setattr(strategies, "HOLD", own[3])
     monkeypatch.setattr(strategies, "NASDAQ", own[4])
+    monkeypatch.setattr(strategies, "ANALYST", replace(strategies.ANALYST, account=tmp_path / strategies.ANALYST.account.name))
     guest = replace(strategies.SONNET, account=tmp_path / strategies.SONNET.account.name)
     monkeypatch.setattr(strategies, "SONNET", guest)
     monkeypatch.setattr(strategies, "GUESTS", (guest,))

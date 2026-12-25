@@ -26,9 +26,9 @@ from src.features import model_input, panel, short_features
 from src.german import euro, number, percent
 from src.model import ranking, table
 from src.portfolio import builder, extras, hold as longterm, nasdaq, settings, simulator, strategies
-from src.portfolio.backtest import READ, score_of
+from src.portfolio.backtest import READ, listen, score_of, voice
 from src.portfolio.strategies import Strategy
-from src.runtime import paper
+from src.runtime import paper, record
 from src.runtime.paper import CORE, LEVERED
 from src.storage import db
 
@@ -150,8 +150,8 @@ def _action(now: float, want: float) -> str:
     return "Leerverkauf aufstocken" if bigger else "Leerverkauf verkleinern"
 
 
-def _snapshot(x, r: ranking.Ranking, t: int) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Ranking of all tradable companies with reasons, and their strongest links."""
+def _snapshot(x, r: ranking.Ranking, t: int, told: pd.DataFrame | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Ranking of all tradable companies with reasons, and their strongest links. `told`: see record.latest()."""
     m = x.m
     k = np.flatnonzero(x.ok[t] & np.isfinite(r.slow[t]))
     ids = np.array(m.ids)
@@ -159,6 +159,8 @@ def _snapshot(x, r: ranking.Ranking, t: int) -> tuple[pd.DataFrame, pd.DataFrame
     score = score_of(r)[t]
     points = reasons.contributions(r, t)
     fact = reasons.facts(x, t)
+    if told is not None:
+        fact = fact.join(told)
     b = x.graph.block(t)
     idx, w = x.graph.idx[b], x.graph.w[b]
     near = {j: [q for q in np.argsort(-w[j])[:8] if w[j, q] > 0] for j in k}
@@ -335,35 +337,43 @@ def decide(which: Sequence[Strategy], log=print, warnings: list[str] | None = No
     t = len(x.m.days) - 1
     _bridge_gaps(x, t, log)
     r = ranking.rank_companies(table.make_table(x), x.y, x.ok, x.m.days)
-    weight = {s: settings.load(s.config).rules.sellers for s in strategies.ALL}      # of the short sellers in its ranking
-    heard = {w: ranking.with_short_sellers(r, x.feats, x.ok, w) if w else r for w in {0.0, *weight.values()}}
-    tables = {w: _snapshot(x, q, t) for w, q in heard.items()}
+    voices, plain = {s: voice(settings.load(s.config).rules) for s in strategies.ALL}, (0.0, 0.0)
+    heard, tables = {plain: r}, {plain: _snapshot(x, r, t)}
+
+    def hear(s: Strategy) -> None:
+        v = voices[s]
+        if v not in heard:
+            q = listen(r, x, *v)
+            tables[v] = _snapshot(x, q, t, record.latest(record.forecasts(), x, t) if q.extra is not None else None)
+            heard[v] = q
+
+    deaf = _each(strategies.ALL, hear, log)[1]
     recent = _recent_news(x, t)
     trade_day = calendar.next_open()
     LIVE.mkdir(parents=True, exist_ok=True)
     (LIVE / "history").mkdir(exist_ok=True)
 
     def job(s: Strategy) -> tuple[Strategy, dict]:
-        plan = _orders(s, x, heard[weight[s]], t, tables[weight[s]][0], recent, trade_day, log) | {"warnings": warnings or []}
+        plan = _orders(s, x, heard[voices[s]], t, tables[voices[s]][0], recent, trade_day, log) | {"warnings": warnings or []}
         db.save_text(json.dumps(plan, ensure_ascii=False, indent=1), LIVE / s.plan)
         return s, plan
 
-    plans, failed = _each(which, job, log)
+    plans, failed = _each([s for s in which if voices[s] in heard], job, log)
     parts = {s.share: paper.planned(s.account, settings.load(s.config).start_capital) for s in strategies.accounts()}
-    files = {s.ranking: weight[s] for s in reversed(strategies.ALL)}
-    for name, w in files.items():
-        db.save(tables[w][0].assign(**{k: tables[w][0]["symbol"].map(p).fillna(0.0) for k, p in parts.items()}), LIVE / name)
-    db.save(tables[0.0][1], LIVE / "links.parquet")
+    files = {s.ranking: voices[s] for s in reversed(strategies.ALL) if voices[s] in heard}
+    for name, v in files.items():
+        db.save(tables[v][0].assign(**{k: tables[v][0]["symbol"].map(p).fillna(0.0) for k, p in parts.items()}), LIVE / name)
+    db.save(tables[plain][1], LIVE / "links.parquet")
     db.save(recent, LIVE / "news.parquet")
-    past = tables[0.0][0][["symbol", "score", "slow", "fast"]]
+    past = tables[plain][0][["symbol", "score", "slow", "fast"]]
     past = past.assign(**{k: past["symbol"].map(p).fillna(0.0) for k, p in parts.items()},
-                       **{f"score_{s.results}": past["symbol"].map(tables[weight[s]][0].set_index("symbol")["score"])
-                          for s in strategies.ALL if weight[s]})
+                       **{f"score_{s.results}": past["symbol"].map(tables[voices[s]][0].set_index("symbol")["score"])
+                          for s in strategies.ALL if voices[s] != plain and voices[s] in heard})
     db.save(past, LIVE / "history" / f"{trade_day.date()}.parquet")
     db.save(r.weights, LIVE / "trust.parquet")
     del x, r, heard
     machine.free_memory()
-    return plans, failed
+    return plans, deaf + failed
 
 
 def last_plan(s: Strategy) -> dict | None:
@@ -399,11 +409,12 @@ def held() -> tuple[str, ...]:
     return tuple(sorted({x for s in strategies.accounts() for x in paper.symbols(s.account)}))
 
 
-def run(log=print, update: bool = True, everything: bool = False) -> list[tuple[Strategy, dict]]:
+def run(log=print, update: bool = True, everything: bool = False, before: Callable[[], list[str]] | None = None) -> list[tuple[Strategy, dict]]:
     """Refresh, settle what is finished, decide for the next opening. Safe to run at any time.
 
     Returns the new plans. A strategy whose orders are in the market gets none, because its next plan
     depends on their result. Guests are only settled: what they buy is up to them.
+    `before`: what has to be done with the new data before the decision. It returns warnings.
     """
     warnings = refresh.update_all(held(), everything, log) if update else []
 
@@ -419,6 +430,9 @@ def run(log=print, update: bool = True, everything: bool = False) -> list[tuple[
     failed += _each(strategies.GUESTS, lambda s: settle(s, log), log)[1]
     free, plans = [s for s in free if s], []
     if free:
+        if before is not None:
+            machine.free_memory()                             # the language model needs the graphics card
+            warnings += before()
         plans, more = decide(free, log, warnings)
         failed += more
     if failed:                                                # reported only now, so that everything else is done

@@ -33,7 +33,7 @@ def load(path=PATH) -> Settings:
         long_book=float(c.get("max_share_of_picks", d.long_book)),
         short_book=float(c.get("max_short", d.short_book)), short_risk=float(c.get("short_risk", d.short_risk)),
         lever=float(c.get("etf_lever", d.lever)), max_beta=float(c.get("max_market_risk", d.max_beta)),
-        gold=float(c.get("gold_risk", d.gold)), gold_most=float(c.get("max_gold", d.gold_most)),
+        analyst=float(c.get("analyst", d.analyst)), gold=float(c.get("gold_risk", d.gold)), gold_most=float(c.get("max_gold", d.gold_most)),
         own=float(c.get("long_term", d.own)), keep=float(c.get("keep_until", d.keep)),
         strict=float(c.get("after_bad_news", d.strict)), pause=int(c.get("pause_days", d.pause)),
         most=float(c.get("max_winner", d.most)),
@@ -51,6 +51,8 @@ def load(path=PATH) -> Settings:
         raise ValueError("index muss sp500 oder nasdaq sein")
     if not 0.0 <= rules.sellers <= 1.0 or not 0.0 <= rules.borrow <= 2.0 or not rules.crowded > 0.0:
         raise ValueError("short_interest muss zwischen 0 und 1 liegen, borrow_fee zwischen 0 und 2, max_short_interest über 0")
+    if not 0.0 <= rules.analyst <= 1.0:
+        raise ValueError("analyst muss zwischen 0 und 1 liegen")
     if rules.lever not in (2.0, 3.0):
         raise ValueError("etf_lever muss 2 oder 3 sein")
     if not 0.0 <= rules.long_min <= rules.long_book <= 1.0:

@@ -1,4 +1,4 @@
-"""Five ways to bet on the ranking, each with its own rules, paper account and backtest.
+"""The ways to bet on the ranking, each with its own rules, paper account and backtest.
 
   Bot             many small positions, long and short        config/bot.yaml
   Volles Risiko   few big bets, up to all money in one share  config/risiko.yaml
@@ -6,6 +6,12 @@
   Langfristig     shares for months, sold on bad news         config/langfristig.yaml
   Nasdaq-Bot      like Bot mit Gold, but Nasdaq-100, Bitcoin
                   and a ranking that hears the short sellers  config/nasdaq.yaml
+  Bot mit Analyst like Bot, but its ranking also hears what
+                  the own analyst expects after a press
+                  release (src/runtime/record.py)             config/analyst.yaml
+
+The last one exists only if the analyst has passed its one exam and the exam says that an account is worth it. This was
+decided on 2026-12-25, before the result was known, see src/model/press_exam.py.
 
 And a guest for comparison, whose orders are written by the language model Claude Sonnet (src/runtime/guest.py):
 
@@ -15,6 +21,7 @@ Everything that depends on the strategy is asked from here, so that they can nev
 """
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -54,10 +61,31 @@ NASDAQ = Strategy("Nasdaq-Bot", config.CONFIG_DIR / "nasdaq.yaml", config.JOURNA
                   # 23 Dec 2026, output in data/results_schlusstest_nasdaq_2026-12-23. New to that year were only the index,
                   # the short sellers and Bitcoin.
                   {"Nasdaq-Bot": 0.0683, "S&P 500": 0.0933}, ranking="ranking_nasdaq.parquet")
-ALL = (BOT, RISK, GOLD, HOLD, NASDAQ)
+ANALYST = Strategy("Bot mit Analyst", config.CONFIG_DIR / "analyst.yaml", config.JOURNAL_DIR / "paper_analyst.sqlite", "today_analyst.json",
+                   "weight_analyst", "bot_mit_analyst", ranking="ranking_analyst.parquet")
+ALWAYS = (BOT, RISK, GOLD, HOLD, NASDAQ)
+EXAM = config.DATA_DIR / "results" / "analyst" / "hidden.json"
 SONNET = Strategy("Sonnet", config.CONFIG_DIR / "sonnet.yaml", config.JOURNAL_DIR / "paper_sonnet.sqlite", "today_sonnet.json",
                   "weight_sonnet", "sonnet")
 GUESTS = (SONNET,)                  # booked every evening like the others, but the bot never plans for them
+
+
+def worth_an_account() -> bool:
+    """Has the exam of the analyst said so? Without a result: no. The other accounts never depend on this file."""
+    try:
+        return json.loads(EXAM.read_text(encoding="utf-8")).get("worth_an_account") is True
+    except (OSError, ValueError):
+        return False
+
+
+ALL = (*ALWAYS, ANALYST) if worth_an_account() else ALWAYS
+
+
+def update() -> None:
+    """Look again whether the exam is over. For the dashboard, which runs for days."""
+    global ALL
+    if ANALYST not in ALL and worth_an_account():
+        ALL = (*ALL, ANALYST)
 
 
 def accounts() -> tuple[Strategy, ...]:
