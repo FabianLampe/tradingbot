@@ -34,7 +34,7 @@ def test_a_run_can_be_continued(tmp_path, monkeypatch):
     monkeypatch.setattr(reading, "STATE", tmp_path / "state.txt")
     monkeypatch.setattr(reading, "PART", 2)
     monkeypatch.setattr(reading.training, "STOP", tmp_path / "stop")
-    monkeypatch.setattr(reading, "worth_it", lambda d: d)
+    monkeypatch.setattr(reading, "worth_it", lambda d, learning: d)
     monkeypatch.setattr(reading, "learn", lambda log: None)
     monkeypatch.setattr(reading, "busy", lambda: None)
     monkeypatch.setattr(reading.analyst, "unload", lambda: None)

@@ -17,7 +17,7 @@ from src.data import press_releases
 
 ANSWERS = config.NEWS_DIR / "press_answers"
 LEARN, HIDDEN = range(2012, 2022), range(2022, 2027)
-READ_LEARN, READ_HIDDEN = 60_597, 39_737       # learning: 59,035 releases of tradable shares and 1,562 others read at first
+READ_LEARN, READ_HIDDEN = 60_697, 31_243       # releases of tradable shares; learning: 59,035 and 1,662 others read at first
 READ_PER_HOUR = 3600 / 1.7                     # measured with a few texts on this computer
 LOAD_PER_HOUR = 6.8 * 3600
 
@@ -108,7 +108,8 @@ def steps(todo: dict[int, int]) -> tuple[Step, pd.DataFrame, list[Step]]:
 
 def duration(hours: float) -> str:
     if hours < 1:
-        return f"{max(1, round(hours * 60))} Minuten"
+        n = max(1, round(hours * 60))
+        return "1 Minute" if n == 1 else f"{n} Minuten"
     if hours < 48:
         n = round(hours)
         return "1 Stunde" if n == 1 else f"{n} Stunden"

@@ -33,4 +33,4 @@ def test_a_break_does_not_count_as_slow():
 
 
 def test_durations_in_words():
-    assert [progress.duration(h) for h in (0.5, 1, 9.2, 76)] == ["30 Minuten", "1 Stunde", "9 Stunden", "3,2 Tage"]
+    assert [progress.duration(h) for h in (0.001, 0.5, 1, 9.2, 76)] == ["1 Minute", "30 Minuten", "1 Stunde", "9 Stunden", "3,2 Tage"]

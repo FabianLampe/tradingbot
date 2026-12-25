@@ -1293,15 +1293,47 @@ def show_step(number_: int, s: progress.Step, waiting: str) -> None:
     st.progress(s.part, text=f"{number(s.done)} von {number(s.total)} Texten ({percent(s.part, False, 1)})")
 
 
-def show_learning() -> None:
-    """What the learner has found so far in the learning years."""
-    r = load(config.DATA_DIR / "results" / "analyst" / "status.json")
+ANALYST = config.DATA_DIR / "results" / "analyst"
+
+
+def show_quality(rows: list[tuple[str, dict]]) -> None:
+    """How well forecasts matched what happened afterwards: one line per (name, result)."""
+    st.dataframe(pd.DataFrame([{"what": n, **{k: x[k] for k in ("ic", "t", "best", "worst")}} for n, x in rows]), hide_index=True, placeholder="–", column_config={
+        "what": st.column_config.TextColumn("", width=300), "ic": st.column_config.NumberColumn("Zusammenhang", format="percent"),
+        "t": st.column_config.NumberColumn("t-Wert", format="%.1f"), "best": st.column_config.NumberColumn("Bestes Fünftel danach", format="percent"),
+        "worst": st.column_config.NumberColumn("Schlechtestes Fünftel danach", format="percent")})
+
+
+def show_checks() -> None:
+    """The stricter look at the learner, and the second version that runs along."""
+    c = load(ANALYST / "checks.json")
+    if c is None:
+        return
+    years = {k: f"{a} bis {b}" for k, (a, b) in c["spans"].items()}
+    st.markdown("**Härtetest**")
+    st.dataframe(pd.DataFrame([{"what": f"Fassung {r['version']}, Kauf {'zur Eröffnung' if r['bought'] == 'opening' else 'erst zum Schlusskurs'}",
+                                "t": r["all"]["t"], **{k: r[k]["ic"] for k in years}} for r in c["rows"]]),
+                 hide_index=True, placeholder="–", column_order=["what", "all", "t", "chosen_on", "confirmed_on"], column_config={
+        "what": st.column_config.TextColumn("", width=260), "all": st.column_config.NumberColumn("Zusammenhang", format="percent"),
+        "t": st.column_config.NumberColumn("t-Wert", format="%.1f"), "chosen_on": st.column_config.NumberColumn(f"nur {years['chosen_on']}", format="percent"),
+        "confirmed_on": st.column_config.NumberColumn(f"nur {years['confirmed_on']}", format="percent")})
+    one, two = (next(r["confirmed_on"]["ic"] or 0 for r in c["rows"] if r["version"] == v and r["bought"] == "opening") for v in (1, 2))
+    st.caption("Kauf erst zum Schlusskurs: So viel bleibt übrig, wenn der Bot den ersten Handelstag verpasst. Fassung 2 nutzt zusätzlich die genauen Zahlen "
+               f"aus den Tabellen. Ausgesucht wurde sie mit den Jahren {years['chosen_on']}. In den Jahren danach war sie "
+               + ("besser. Fassung 1 zählt trotzdem weiter, bis die versteckten Jahre entscheiden." if two > one else "nicht besser, deshalb zählt weiter Fassung 1."))
+
+
+def show_learning(unread: int) -> None:
+    """What the learner has found so far in the learning years. As long as texts are `unread`, no verdict is final."""
+    r = load(ANALYST / "status.json")
     if r is None:
         st.markdown("**3. Aus den Lernjahren lernen** – beginnt, sobald genug gelesen ist")
         return
     main, rule = r["horizons"][str(r["horizon"])], r["rule"]
     state = {"zu früh": ":blue[**lernt mit**], für ein Urteil noch zu früh", "bestanden": ":green[**bestanden**]",
              "nicht bestanden": ":red[**nicht bestanden**]"}[r["verdict"]]
+    if unread and r["verdict"] != "zu früh":
+        state = f"{state.replace('[**', '[**vorläufig ')}, {number(unread)} Texte sind noch nicht gelesen"
     st.markdown(f"**3. Aus den Lernjahren lernen** – {state}")
     st.progress(min(1.0, main["forecasts"] / rule["enough"]), text=f"{number(main['forecasts'])} von {number(rule['enough'])} Prognosen, die für ein Urteil nötig sind")
     with st.expander("Zwischenstand des Lernens"):
@@ -1311,20 +1343,61 @@ def show_learning() -> None:
         st.markdown(f"Stand {pd.Timestamp(r['made']):%d.%m., %H:%M} Uhr aus {number(r['used'])} Texten. Die Prognosen sagen die nächsten {r['horizon']} Börsentage voraus. "
                     f"**Bestanden** ist es mit mindestens {percent(rule['ic'], False)} Zusammenhang und einem t-Wert ab {number(rule['t'], 1)}. "
                     "Der t-Wert sagt, wie sicher es kein Zufall ist. Diese Regel stand fest, bevor das erste Ergebnis gerechnet war.")
-        rows = [("Der Lerner", main), ("Zum Vergleich: Antworten vertauscht", r["mixed_up"])]
-        st.dataframe(pd.DataFrame([{"what": n, "ic": x["ic"], "t": x["t"], "best": x["best"], "worst": x["worst"]} for n, x in rows]), hide_index=True, placeholder="–", column_config={
-            "what": st.column_config.TextColumn("", width=260), "ic": st.column_config.NumberColumn("Zusammenhang", format="percent"),
-            "t": st.column_config.NumberColumn("t-Wert", format="%.1f"), "best": st.column_config.NumberColumn("Bestes Fünftel danach", format="percent"),
-            "worst": st.column_config.NumberColumn("Schlechtestes Fünftel danach", format="percent")})
+        show_quality([("Der Lerner", main), ("Zum Vergleich: Antworten vertauscht", r["mixed_up"])])
         st.caption("Danach heißt: im Vergleich zu ähnlichen Aktien, ohne Handelskosten. Mit vertauschten Antworten darf nichts herauskommen.")
+        show_checks()
         w = pd.Series(r["weights"]).sort_values(key=abs, ascending=False).head(10).sort_values(ascending=False)
         st.markdown("**Was für ihn gerade am meisten zählt**")
         charts.show(charts.bars(list(w.index), list(w * 100), [f"{k}: {number(v * 100, 1, True)}" for k, v in w.items()], digits=1), "learned_now")
         st.caption("Blau heißt: danach lief die Aktie eher besser, rot: eher schlechter.")
 
 
+def show_gate() -> bool:
+    """Does the analyst hold on releases of the learning years it was not judged on before? See press_exam. False if it
+    does not: then the hidden years stay closed."""
+    g = load(ANALYST / "gate.json")
+    if g is None:
+        st.markdown("**Frische Gegenprobe** – kommt von allein, sobald die Lernjahre gelesen sind")
+        return True
+    r = g["rows"][0]["fresh"]
+    st.markdown("**Frische Gegenprobe** – " + (":green[**gehalten**]" if g["held"] else ":red[**nicht gehalten**], die versteckten Jahre bleiben zu"))
+    st.caption(f"{number(g['releases'])} Meldungen, die bei der ersten Auswertung noch nicht gelesen waren. Zusammenhang {percent(r['even'])}, t-Wert {number(r['even_t'], 1)}. "
+               f"Nötig waren 1,5 % und 2,5." + (f" Für die Prüfung zählt Fassung {g['main']}." if g["held"] else ""))
+    return g["held"]
+
+
+def show_exam() -> None:
+    """The one test on the hidden years. Its rules were fixed before, see press_exam."""
+    title, r = "**5. Die Prüfung mit 2022 bis 2026**", load(ANALYST / "hidden.json")
+    if r is None:
+        st.markdown(f"{title} – kommt von allein, sobald alles gelesen ist. Die Regeln stehen schon fest, gerechnet wird genau einmal.")
+        return
+    st.markdown(f"{title} – " + (":green[**bestanden**]" if r["verdict"] == "bestanden" else f":red[**{r['verdict']}**]"))
+    rows, m, o = {(q["version"], q["bought"]): q for q in r["rows"]}, r["main"], 3 - r["main"]
+    show_quality([("Alle Meldungen", rows[m, "opening"]["all"]), ("davon bis Januar 2025", rows[m, "opening"]["known"]),
+                  ("davon ab Februar 2025", rows[m, "opening"]["clean"]), ("Alle, Kauf erst zum Schlusskurs", rows[m, "close"]["all"]),
+                  (f"Alle, Fassung {o} zum Vergleich", rows[o, "opening"]["all"]), ("Antworten vertauscht", r["mixed_up"])])
+    st.caption(f"Gerechnet am {pd.Timestamp(r['made']):%d.%m.%Y um %H:%M} Uhr. Bestanden ist es ab {percent(r['rule']['ic'], False)} Zusammenhang mit einem t-Wert ab {number(r['rule']['t'], 1)}. "
+               "Was ab Februar 2025 geschah, kann das Sprachmodell nicht aus seinem Training kennen. Diese Zeile ist deshalb die ehrlichste.")
+    if "bot" not in r:
+        st.caption("Was der Bot damit verdient hätte, wird noch gerechnet.")
+        return
+    b, names = r["bot"], {"without": "Bot ohne Analyst", "with": "Bot mit Analyst", "mixed_up": "Bot mit vertauschten Prognosen", "index": "S&P 500"}
+    st.dataframe(pd.DataFrame([{"what": n, **{q: b["runs"][k].get(q) for q in ("per_year", "loss", "cost")}} for k, n in names.items()]), hide_index=True, placeholder="–", column_config={
+        "what": st.column_config.TextColumn("Was es dem Bot gebracht hätte", width=300), "per_year": st.column_config.NumberColumn("pro Jahr", format="percent"),
+        "loss": st.column_config.NumberColumn("Größter Verlust", format="percent"), "cost": st.column_config.NumberColumn("Handelskosten pro Jahr", format="percent")})
+    st.caption(f"Vom {pd.Timestamp(b['from']):%d.%m.%Y} bis {pd.Timestamp(b['to']):%d.%m.%Y} nach Kosten, im Mittel aus {b['times']} Rechnungen. "
+               + ("Nach den festen Regeln lohnt sich ein eigenes Übungskonto." if r["worth_an_account"] else "Nach den festen Regeln lohnt sich kein eigenes Übungskonto."))
+
+
+def something_left(learn: progress.Step) -> bool:
+    """Is there anything the training still has to do?"""
+    g, r = load(ANALYST / "gate.json"), load(ANALYST / "hidden.json")
+    return learn.done < learn.total or g is None or (g["held"] and "bot" not in (r or {}))
+
+
 def training_button(learn: progress.Step, hidden: progress.Step) -> None:
-    """Start or stop the reading of the learning years."""
+    """Start or stop the training. It goes on where it was."""
     if learn.running or hidden.running:
         asked = training.stopping()
         if st.button("Wird angehalten ..." if asked else "Training stoppen", icon=":material/stop_circle:", disabled=asked, key="training_stop"):
@@ -1333,7 +1406,7 @@ def training_button(learn: progress.Step, hidden: progress.Step) -> None:
             st.rerun(scope="fragment")
         if asked:
             st.caption("Das Training hört auf, sobald der laufende Schritt fertig ist. Während es gerade lernt, kann das etwas dauern.")
-    elif learn.done < learn.total:
+    elif something_left(learn):
         if st.button("Training starten", icon=":material/play_circle:", type="primary", key="training_start"):
             with st.spinner("Starte das Training ..."):
                 problem = training.start()
@@ -1355,9 +1428,12 @@ def training_now() -> None:
     show_step(2, learn, "noch nicht gestartet")
     if learn.note:
         st.info(learn.note)
-    show_learning()
-    show_step(4, hidden, "noch nicht gestartet")
-    st.markdown("**5. Versteckte Jahre Tag für Tag durchlaufen** – noch nicht gebaut, Dauer noch unbekannt")
+    show_learning(max(0, learn.total - learn.done))
+    if show_gate():
+        show_step(4, hidden, "startet nach der Gegenprobe von allein")
+        if hidden.note:
+            st.info(hidden.note)
+        show_exam()
     with st.expander("Geladene Texte nach Jahr"):
         d = years.sort_values("year").assign(part=lambda x: (x["done"] / x["total"]).clip(upper=1), year=lambda x: x["year"].astype(str))
         st.dataframe(d[["year", "part", "done", "total"]], hide_index=True, height="content", column_config={
@@ -1370,7 +1446,7 @@ def page_training() -> None:
     """How far the bot is on its way to become its own analyst."""
     st.title("Training des Analysten")
     st.markdown("Der Bot soll Pressemitteilungen selbst verstehen. Er lernt mit den Jahren **2012 bis 2021**. Die Jahre **2022 bis 2026** "
-                "bleiben versteckt, bis alle Regeln feststehen. Die Seite aktualisiert sich alle 30 Sekunden.")
+                "sind die Prüfung, ihre Regeln stehen schon fest. Alles läuft von allein nacheinander. Die Seite aktualisiert sich alle 30 Sekunden.")
     training_now()
     st.caption("Die Zeiten für das Lesen sind geschätzt: rund 1,7 Sekunden pro Text, gemessen auf diesem PC. "
                "Sobald das Lesen läuft, rechnet die Seite mit dem echten Tempo. Bei Spielen und während der täglichen Läufe des Bots macht das Lesen Pause, diese Zeit kommt dazu.")

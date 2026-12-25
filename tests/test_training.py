@@ -53,10 +53,11 @@ def test_a_request_to_stop_ends_a_pause(folder, monkeypatch):
     assert time.time() - t < 2
 
 
-def test_what_was_read_before_the_stop_is_stored(folder, monkeypatch):
+@pytest.fixture
+def five_texts(folder, monkeypatch):
     monkeypatch.setattr(reading, "ANSWERS", folder / "answers")
     monkeypatch.setattr(reading, "STATE", folder / "state.txt")
-    monkeypatch.setattr(reading, "worth_it", lambda d: d)
+    monkeypatch.setattr(reading, "worth_it", lambda d, learning: d)
     monkeypatch.setattr(reading, "learn", lambda log: None)
     monkeypatch.setattr(reading, "busy", lambda: None)
     monkeypatch.setattr(reading.analyst, "unload", lambda: None)
@@ -66,6 +67,10 @@ def test_what_was_read_before_the_stop_is_stored(folder, monkeypatch):
     monkeypatch.setattr(reading, "to_read", lambda: pd.DataFrame({"accession_no": ids, "cik": "0000000001", "year": 2015}))
     texts = pd.DataFrame({"accession_no": ids, "cik": "1", "known_at": pd.Timestamp("2015-02-03"), "text": "Sales rose. " * 50})
     monkeypatch.setattr(reading, "texts_of", lambda y, w: texts[texts["accession_no"].isin(w)])
+    return ids
+
+
+def test_what_was_read_before_the_stop_is_stored(five_texts, monkeypatch):
     seen = []
 
     def read(text):
@@ -77,4 +82,31 @@ def test_what_was_read_before_the_stop_is_stored(folder, monkeypatch):
     assert reading.run(log=lambda s: None) == 2 and len(reading.finished()) == 2
     assert reading.STATE.read_text(encoding="utf-8").endswith("angehalten")
     training.clear()
-    assert reading.run(log=lambda s: None) == 3 and reading.finished() == set(ids)
+    assert reading.run(log=lambda s: None) == 3 and reading.finished() == set(five_texts)
+
+
+def test_says_so_when_the_language_model_is_back(five_texts, monkeypatch):
+    said, answers = [], iter([{"results": True}, None, {"results": True}, {"results": True}, {"results": True}])
+    monkeypatch.setattr(reading, "say", said.append)
+    monkeypatch.setattr(reading.press_reader, "read", lambda text: next(answers))
+    monkeypatch.setattr(reading.analyst, "available", lambda: False)
+    monkeypatch.setattr(training, "rest", lambda seconds: None)
+    assert reading.run(limit=4, log=lambda s: None) == 4
+    assert said[:3] == ["liest", "wartet: Ollama antwortet nicht", "liest"]
+
+
+def test_reads_in_the_order_of_the_list_not_from_january_on(five_texts, monkeypatch):
+    mixed = [five_texts[i] for i in (3, 0, 4, 1, 2)]
+    monkeypatch.setattr(reading, "to_read", lambda: pd.DataFrame({"accession_no": mixed, "cik": "0000000001", "year": 2015}))
+    monkeypatch.setattr(reading.press_reader, "read", lambda text: {"results": True})
+    reading.run(limit=5, log=lambda s: None)
+    assert pd.read_parquet(reading.ANSWERS / "2015_0001.parquet")["accession_no"].tolist() == mixed
+
+
+def test_does_not_wait_for_a_release_of_2026_without_a_text(tmp_path, monkeypatch):
+    monkeypatch.setattr(reading.press_releases, "DIR", tmp_path)
+    monkeypatch.setattr(reading.press_releases, "LIST", tmp_path / "list.parquet")
+    pd.DataFrame({"accession_no": ["a", "b", "c"], "cik": "1", "knowledge_date": pd.Timestamp("2026-02-03", tz="UTC"),
+                  "exhibit_text": ["Sales rose.", None, "not wanted"]}).to_parquet(tmp_path / "list.parquet")
+    d = reading.texts_of(2026, {"a", "b"})
+    assert d["accession_no"].tolist() == ["a", "b"] and d["text"].tolist() == ["Sales rose.", ""]

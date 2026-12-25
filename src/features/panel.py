@@ -137,7 +137,7 @@ def load_market(until=None, ids: list[str] | None = None) -> Market:
     return m
 
 
-def _quoted_price(m: Market) -> np.ndarray:
+def quoted_price(m: Market) -> np.ndarray:
     """Yesterday's price as it was quoted then (stored prices are split-adjusted)."""
     from src.features.fundamental_features import split_factors
     return lag((m.px * split_factors(m)[0]).astype(np.float32))
@@ -169,7 +169,7 @@ def select_universe(m: Market, cik: np.ndarray) -> np.ndarray:
     with np.errstate(divide="ignore", invalid="ignore"):
         jump[1:] = np.abs(np.log(px[1:] / px[:-1])) > np.log(BREAK)
     whole = ~(lag(roll_sum(jump, 252, 1)) > 0)
-    good = quoted & reports & whole & (_quoted_price(m) >= MIN_PRICE) & np.isfinite(m.adv)
+    good = quoted & reports & whole & (quoted_price(m) >= MIN_PRICE) & np.isfinite(m.adv)
     out = np.zeros((T, N), bool)
     month = m.days.to_period("M")
     first = np.flatnonzero(np.r_[True, month[1:] != month[:-1]])

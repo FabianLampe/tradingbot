@@ -101,18 +101,23 @@ def texts_of(year: int, wanted: set[str]) -> pd.DataFrame:
     parts = []
     for p in sorted((press_releases.DIR).glob(f"{year}_*.parquet")):
         parts.append(pd.read_parquet(p, filters=[("accession_no", "in", wanted)]))
-    if year >= 2026:                                # these came with the list of events
+    if year >= 2026:                                # these came with the list of events, 1 % of them without a text
         d = pd.read_parquet(press_releases.LIST, columns=["accession_no", "cik", "knowledge_date", "exhibit_text"],
-                            filters=[("accession_no", "in", wanted)]).dropna(subset=["exhibit_text"])
+                            filters=[("accession_no", "in", wanted)]).fillna({"exhibit_text": ""})
         parts.append(d.rename(columns={"knowledge_date": "known_at", "exhibit_text": "text"}))
     return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=["accession_no", "cik", "known_at", "text"])
 
 
-def worth_it(todo: pd.DataFrame) -> pd.DataFrame:
-    """In the learning years only companies the bot could have traded that day: nothing can be learned from the others."""
-    from src.model import press_model
-    known = set(press_model.outcomes()["accession_no"])
+def worth_it(todo: pd.DataFrame, learning: bool) -> pd.DataFrame:
+    """Only companies the bot could have traded that day: nothing can be learned from the others."""
+    from src.model import press_exam, press_model
+    known = set(press_model.outcomes()["accession_no"]) if learning else press_exam.worth_reading()
     return todo[todo["accession_no"].isin(known)]
+
+
+def worth_reading(years) -> pd.DataFrame:
+    todo = to_read()
+    return worth_it(todo[todo["year"].isin(list(years))], set(years) <= set(LEARN))
 
 
 def learn(log) -> None:
@@ -127,10 +132,7 @@ def learn(log) -> None:
 def run(years=LEARN, limit: int | None = None, log=print) -> int:
     ANSWERS.mkdir(parents=True, exist_ok=True)
     reg = us_universe.registry().query("cik != ''").reset_index().groupby("cik").agg(symbols=("symbol", list), names=("name", list))
-    todo = to_read()
-    todo = todo[todo["year"].isin(list(years))]
-    learning = set(years) <= set(LEARN)
-    todo = worth_it(todo) if learning else todo
+    todo, learning = worth_reading(years), set(years) <= set(LEARN)
     done, count, rng, broken, looked = finished(), 0, np.random.default_rng(), 0, 0.0
     log(f"Lesen: {todo['accession_no'].isin(done).sum()} von {len(todo)} fertig")
     while (limit is None or count < limit) and not training.stopping():
@@ -144,7 +146,8 @@ def run(years=LEARN, limit: int | None = None, log=print) -> int:
         batch, sizes = pd.DataFrame(), left.groupby("year").size()
         while batch.empty and len(sizes):
             year = int(rng.choice(sizes.index, p=sizes / sizes.sum()))
-            batch = texts_of(year, set(left.loc[left["year"] == year, "accession_no"])).head(PART)
+            ids = left.loc[left["year"] == year, ["accession_no"]]
+            batch = ids.merge(texts_of(year, set(ids["accession_no"])), on="accession_no").head(PART)      # in the random order of the list
             sizes = sizes.drop(year)
         if batch.empty:
             say("wartet auf neue Texte")
@@ -165,10 +168,12 @@ def run(years=LEARN, limit: int | None = None, log=print) -> int:
                 broken += 1
                 log("Ollama antwortet nicht, neuer Versuch in einer Minute")
                 say("wartet: Ollama antwortet nicht")
-                if broken > 30:
+                if broken > 12 * 60:                    # nobody may be there to start it again during the night
                     raise RuntimeError("Ollama ist nicht erreichbar")
                 training.rest(60)
                 continue                            # this text is tried again later
+            if broken:                              # Ollama is back
+                say("liest")
             broken = 0
             rows.append({"accession_no": x.accession_no, "cik": x.cik.zfill(10), "known_at": x.known_at,
                          "version": press_reader.VERSION, "ok": a is not None, **(a or {})})
@@ -183,3 +188,27 @@ def run(years=LEARN, limit: int | None = None, log=print) -> int:
     analyst.unload()
     say("angehalten" if limit is not None or training.stopping() else "fertig")
     return count
+
+
+def train(log=print) -> None:
+    """Everything that is still to do, one after the other. What is done is skipped, so this can be stopped at any time
+    and started again: read the learning years, the fresh check, read the hidden years, the one test."""
+    from src.model import press_exam
+    run(LEARN, log=log)
+    if training.stopping():
+        return
+    say("rechnet die Gegenprobe")
+    if not press_exam.gate(log)["held"]:
+        say("Die Gegenprobe hat nicht gehalten, die versteckten Jahre bleiben zu")
+        return
+    run(HIDDEN, log=log)
+    if training.stopping():
+        return
+    say("rechnet die Prüfung")
+    press_exam.run(len(set(worth_reading(HIDDEN)["accession_no"]) - finished()), log)
+    wait_until_free()
+    if training.stopping():
+        return
+    say("rechnet nach, was der Bot damit verdient hätte")
+    press_exam.run_in_the_bot(log)
+    say("fertig")

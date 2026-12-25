@@ -110,7 +110,7 @@ def test_a_share_listed_twice_counts_once(market, monkeypatch):
     reports = pd.DataFrame([(s, pd.Timestamp(d, tz="UTC"), "2.02") for s in market.ids for d in market.days[::60]],
                            columns=["symbol", "known_at", "item"])
     monkeypatch.setattr(panel.sec_events, "load", lambda: reports)
-    monkeypatch.setattr(panel, "_quoted_price", lambda m: panel.lag(m.px))
+    monkeypatch.setattr(panel, "quoted_price", lambda m: panel.lag(m.px))
     m = dataclasses.replace(market, adv=market.adv.copy())
     m.adv[:, 8] = m.adv[:, 7]
     m.adv[:, 9] = 2 * m.adv[:, 10]
@@ -127,7 +127,7 @@ def test_a_share_with_a_broken_history_is_not_traded_for_a_year(market, monkeypa
     reports = pd.DataFrame([(s, pd.Timestamp(d, tz="UTC"), "2.02") for s in m.ids for d in m.days[::60]],
                            columns=["symbol", "known_at", "item"])
     monkeypatch.setattr(panel.sec_events, "load", lambda: reports)
-    monkeypatch.setattr(panel, "_quoted_price", lambda m: panel.lag(m.px))
+    monkeypatch.setattr(panel, "quoted_price", lambda m: panel.lag(m.px))
     u = panel.select_universe(m, np.array([str(i) for i in range(len(m.ids))]))
     assert u[300, 5]                                       # nobody could know it that morning
     assert not u[301:301 + 252, 5].any()

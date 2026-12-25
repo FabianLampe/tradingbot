@@ -42,7 +42,10 @@ def status(now: datetime | None = None) -> dict:
     try:
         d = json.loads((config.DATA_DIR / "results" / "analyst" / "status.json").read_text(encoding="utf-8"))
         n, enough = d["horizons"][str(d["horizon"])]["forecasts"], d["rule"]["enough"]
-        rows.append({"label": "Lernen", "part": min(1.0, n / enough), "text": f"{number(n)} von {number(enough)} Prognosen · Urteil: {d['verdict']}"})
+        early = "vorläufig " if learn.done < learn.total and d["verdict"] != "zu früh" else ""
+        rows.append({"label": "Lernen", "part": min(1.0, n / enough), "text": f"{number(n)} von {number(enough)} Prognosen · Urteil: {early}{d['verdict']}"})
+        d = json.loads((config.DATA_DIR / "results" / "analyst" / "hidden.json").read_text(encoding="utf-8"))
+        rows.append({"label": "Prüfung", "part": 1.0, "text": f"2022 bis 2026: {d['verdict']}"})
     except (OSError, ValueError, KeyError):
         pass
     return {"rows": rows, "at": f"{now:%H:%M}"}
